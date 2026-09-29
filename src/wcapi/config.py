@@ -1,0 +1,35 @@
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="WCAPI_", env_file=".env", extra="ignore")
+
+    database_url: str = "sqlite+aioturso:///wcapi.db"
+
+    esi_base_url: str = "https://esi.evetech.net"
+    # Pinned in one place; bump deliberately after reviewing ESI changelog.
+    esi_compatibility_date: str = "2026-08-18"
+    esi_user_agent: str = "wcapi/0.1.0 (taylorgriffin@gmail.com; toy ESI cache)"
+
+    # Toy scope: which market data to ingest.
+    market_region_ids: list[int] = [10000002]  # The Forge
+    market_type_ids: list[int] = [34]  # Tritanium (ESI history requires a type_id)
+
+    # Stagger: minutes to wait after a job *finishes* before it runs again.
+    regions_interval_minutes: float = 60
+    history_interval_minutes: float = 60
+
+    # Slow down when the rate-limit bucket / legacy error budget gets this low.
+    ratelimit_low_watermark: int = 5
+    error_limit_low_watermark: int = 20
+    # Circuit breaker: trip after this many 4xx responses within the window.
+    breaker_max_errors: int = 5
+    breaker_window_seconds: float = 60
+    breaker_cooldown_seconds: float = 300
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

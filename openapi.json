@@ -1,0 +1,287 @@
+{
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HistoryDay": {
+        "properties": {
+          "average": {
+            "title": "Average",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "highest": {
+            "title": "Highest",
+            "type": "number"
+          },
+          "lowest": {
+            "title": "Lowest",
+            "type": "number"
+          },
+          "order_count": {
+            "title": "Order Count",
+            "type": "integer"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "average",
+          "highest",
+          "lowest",
+          "order_count",
+          "volume"
+        ],
+        "title": "HistoryDay",
+        "type": "object"
+      },
+      "MarketHistory": {
+        "properties": {
+          "fetched_at": {
+            "description": "When this data was fetched from ESI (UTC).",
+            "format": "date-time",
+            "title": "Fetched At",
+            "type": "string"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryDay"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "region_id": {
+            "title": "Region Id",
+            "type": "integer"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "region_id",
+          "type_id",
+          "fetched_at",
+          "history"
+        ],
+        "title": "MarketHistory",
+        "type": "object"
+      },
+      "Region": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "region_id": {
+            "title": "Region Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "region_id",
+          "name"
+        ],
+        "title": "Region",
+        "type": "object"
+      },
+      "RegionList": {
+        "properties": {
+          "fetched_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the newest underlying data was fetched from ESI (UTC).",
+            "title": "Fetched At"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/Region"
+            },
+            "title": "Regions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "fetched_at",
+          "regions"
+        ],
+        "title": "RegionList",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "Toy tokens: `token-alice` (MARKETS), `token-bob` (none)",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Cached EVE Online ESI data. Never proxies ESI live.",
+    "title": "wcapi",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/markets/regions": {
+      "get": {
+        "operationId": "list_regions_api_markets_regions_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Regions",
+        "tags": [
+          "markets"
+        ]
+      }
+    },
+    "/api/markets/regions/{region_id}/history": {
+      "get": {
+        "operationId": "region_history_api_markets_regions__region_id__history_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "region_id",
+            "required": true,
+            "schema": {
+              "title": "Region Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Item type ID",
+            "in": "query",
+            "name": "type_id",
+            "required": true,
+            "schema": {
+              "description": "Item type ID",
+              "title": "Type Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "404": {
+            "description": "No data ingested"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Region History",
+        "tags": [
+          "markets"
+        ]
+      }
+    }
+  }
+}
