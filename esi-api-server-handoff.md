@@ -1,0 +1,72 @@
+# ESI API server — handoff
+
+Context for setting up and deploying the ESI API (FastAPI) on a Hetzner Cloud VPS.
+
+## Server
+
+| Item | Value |
+|---|---|
+| Provider | Hetzner Cloud (server moved into a dedicated project, out of the default project) |
+| OS | Ubuntu 26.04.1 LTS, x86_64 |
+| IPv4 | `2.28.108.214` |
+| IPv6 | `2a01:4f8:c014:a1a1::1` (from the server's `/64`) |
+| Hostname for the API | `api.wintercomarkets.space` |
+| Login user | `orthel` (sudo group, SSH key auth) |
+| Also available | `root` (key auth; root password was reset via Hetzner console) |
+
+Connect from the Mac:
+
+```bash
+ssh orthel@2.28.108.214
+```
+
+The Mac's host key entry for the server already exists, so no fingerprint prompt should appear.
+
+## Access constraints — read before running anything
+
+- **`sudo` asks for `orthel`'s password.** A non-interactive shell cannot answer that prompt. Don't try to work around it. Either hand sudo commands to the user to run, or ask the user whether they want a temporary `NOPASSWD` sudoers drop-in, to be removed once setup is done.
+- **fail2ban is installed.** Repeated failed logins ban the source IP for about 10 minutes. The user's IP has already been banned once. If a connection fails with "No route to host", stop retrying and wait, or ask the user to check `fail2ban-client status sshd` from an open session.
+- **Never lock out SSH.** Before changing sshd config, firewall rules or the network, make sure the user has a working session open. After the change, confirm that a *new* `ssh orthel@…` connection succeeds before calling it done.
+- The Hetzner web console (`>_` in the server page) is the fallback if SSH breaks. It needs the root password, which only the user has.
+
+## Current state
+
+Done:
+- `apt full-upgrade` and reboot
+- `ufw`, `fail2ban`, `unattended-upgrades` and `git` installed
+- `orthel` created, given sudo, root's `authorized_keys` copied over; key login confirmed
+- Hetzner Cloud Firewall attached, allowing inbound TCP 22, 80, 443 and ICMP
+- DNS at GoDaddy: `A` and `AAAA` records for `api` point at the server
+
+Not done or unverified:
+- SSH hardening drop-in (`/etc/ssh/sshd_config.d/00-hardening.conf` with `PermitRootLogin no` and `PasswordAuthentication no`). Verify with `sudo sshd -T | grep -Ei 'permitrootlogin|passwordauthentication'`. The `00-` prefix matters: sshd keeps the first value it reads, and `50-cloud-init.conf` may set `PasswordAuthentication yes`.
+- **ufw is inactive.** This is deliberate for now; the Hetzner firewall is the active layer. Don't enable ufw without asking. If the user wants it, run `ufw allow OpenSSH` and `ufw allow 80,443/tcp` *before* `ufw enable`.
+
+## DNS notes
+
+- The bare `wintercomarkets.space` uses GoDaddy forwarding to the user's Streamlit app. Don't change it.
+- Only the `api` subdomain points at this server.
+
+## Planned deployment
+
+1. System user `api` with home `/opt/esi-api`; code at `/opt/esi-api/app`; writable data at `/opt/esi-api/data`.
+2. uv installed to `/usr/local/bin`. Run `uv sync --frozen --no-dev` as `api` with `UV_PYTHON_INSTALL_DIR=/opt/esi-api/python`. Otherwise the venv symlinks into another user's home and the service fails.
+3. Secrets in `/etc/esi-api.env` (mode 600, owned by root), loaded by systemd `EnvironmentFile`, read in the app via `pydantic-settings`.
+4. systemd unit `esi-api.service` running `.venv/bin/fastapi run app/main.py --host 127.0.0.1 --port 8000 --workers 2`, with hardening (`ProtectSystem=strict`, `ReadWritePaths=/opt/esi-api/data`, etc.).
+   - Use `fastapi run --workers` or `uvicorn --workers`. FastAPI's deployment docs no longer show Gunicorn with Uvicorn workers.
+5. Caddy from the official apt repo as reverse proxy with automatic TLS:
+   ```
+   api.wintercomarkets.space {
+       encode zstd gzip
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+6. Deploys: `git pull`, then `uv sync`, then `systemctl restart esi-api`.
+
+## Application design constraints
+
+- The API caches EVE ESI data and serves it through an OpenAPI 3 REST API to several frontend apps built by collaborators.
+- **The ESI fetcher runs as its own systemd service or timer, not inside the API's `lifespan`.** With multiple workers, in-process schedulers run once per worker, duplicating ESI calls and burning the ESI error limit.
+- SQLite/Turso local: enable WAL and a `busy_timeout`. The fetcher is the only writer; API workers only read.
+- Identity will use EVE SSO, with roles in a DB table mapping character IDs to roles.
+- CORS must be configured explicitly. Public read-only data can use `allow_origins=["*"]` without credentials. Authenticated routes need an explicit list of allowed origins.
