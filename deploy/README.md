@@ -118,8 +118,9 @@ ETAG=$(curl -si --compressed -H "$AUTH" "$URL" | awk -F': ' 'tolower($1)=="etag"
 curl -si --compressed -H "$AUTH" -H "If-None-Match: $ETAG" "$URL" | head -1
 ```
 
-If the second request returns 200 instead of 304, Caddy's `encode` is changing the ETag on
-compressed responses. Report it and we'll adjust the ETag comparison in the app.
+Caddy's `encode` adds `-zstd` or `-gzip` to the ETag on compressed responses and removes the
+suffix from incoming `If-None-Match`, so the app's comparison still matches. Checked on
+2026-11-25: the second request returns 304.
 
 ## Updating
 
