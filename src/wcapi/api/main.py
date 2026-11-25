@@ -4,16 +4,19 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from wcapi.api.routers import markets
-from wcapi.config import get_settings
+from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
 
 
-def create_app(database_url: str | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = make_engine(database_url or get_settings().database_url)
+        engine = make_engine(settings.database_url)
         app.state.sessionmaker = make_sessionmaker(engine)
         yield
         await engine.dispose()
@@ -23,6 +26,17 @@ def create_app(database_url: str | None = None) -> FastAPI:
         version="0.1.0",
         description="Cached EVE Online ESI data. Never proxies ESI live.",
         lifespan=lifespan,
+    )
+    # Bearer tokens travel in a header, not cookies, so credentials stay off.
+    # "Authorization" must be listed explicitly: browsers don't match it against "*".
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_allow_origins,
+        allow_credentials=False,
+        allow_methods=["GET"],
+        allow_headers=["Authorization", "If-None-Match"],
+        expose_headers=["ETag"],
+        max_age=600,
     )
     app.include_router(markets.router, prefix="/api")
     return app

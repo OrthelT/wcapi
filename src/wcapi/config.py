@@ -11,7 +11,13 @@ class Settings(BaseSettings):
     esi_base_url: str = "https://esi.evetech.net"
     # Pinned in one place; bump deliberately after reviewing ESI changelog.
     esi_compatibility_date: str = "2026-08-18"
-    esi_user_agent: str = "wcapi/0.1.0 (taylorgriffin@gmail.com; toy ESI cache)"
+    # ESI asks for a contact in the User-Agent. Set WCAPI_ESI_CONTACT (an email address or EVE
+    # character name); the worker refuses to start without it.
+    esi_contact: str | None = None
+
+    # Origins allowed to call the API from a browser. "*" suits public read data with bearer
+    # tokens (no cookies). List explicit origins before adding cookie-based auth.
+    cors_allow_origins: list[str] = ["*"]
 
     # Toy scope: which market data to ingest.
     market_region_ids: list[int] = [10000002]  # The Forge
@@ -28,6 +34,11 @@ class Settings(BaseSettings):
     breaker_max_errors: int = 5
     breaker_window_seconds: float = 60
     breaker_cooldown_seconds: float = 300
+
+    @property
+    def esi_user_agent(self) -> str:
+        contact = f"{self.esi_contact}; " if self.esi_contact else ""
+        return f"wcapi/0.1.0 ({contact}+https://github.com/OrthelT/wcapi)"
 
 
 @lru_cache

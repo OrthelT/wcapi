@@ -16,8 +16,8 @@ log = logging.getLogger(__name__)
 
 _CHUNK = 500
 
-# Turso/SQLite is single-writer and has no busy-wait by default, so the worker's concurrent
-# jobs take turns writing. (The API process only reads; WAL readers don't block.)
+# Turso/SQLite allows one writer at a time. The worker's concurrent jobs take turns writing
+# rather than relying on busy_timeout. (The API process only reads; WAL readers don't block.)
 _write_lock = asyncio.Lock()
 
 

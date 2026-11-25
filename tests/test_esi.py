@@ -71,3 +71,8 @@ async def test_circuit_breaker_trips_on_repeated_4xx():
     with pytest.raises(CircuitOpenError):
         await esi.get("/bad")
     await esi.aclose()
+
+
+def test_user_agent_includes_contact_when_set():
+    assert "ops@example.com" in Settings(esi_contact="ops@example.com").esi_user_agent
+    assert Settings(esi_contact=None).esi_user_agent.startswith("wcapi/")
