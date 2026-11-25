@@ -14,3 +14,4 @@ wheels/
 *.db-shm
 *.db-wal
 .env
+dev.py
