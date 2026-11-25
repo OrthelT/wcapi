@@ -4,6 +4,10 @@ from pathlib import Path
 
 import pytest
 import turso
+from fastapi.testclient import TestClient
+
+from wcapi.api.main import create_app
+from wcapi.config import Settings
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -39,3 +43,13 @@ def replica_url(tmp_path: Path) -> str:
     path = tmp_path / "replica.db"
     build_replica(path)
     return f"sqlite+aioturso:///{path}"
+
+
+ALICE = {"Authorization": "Bearer token-alice"}  # MARKETS, DOCTRINES
+BOB = {"Authorization": "Bearer token-bob"}  # no features
+
+
+@pytest.fixture
+def replica_client(replica_url: str) -> Iterator[TestClient]:
+    with TestClient(create_app(Settings(database_url=replica_url))) as c:
+        yield c

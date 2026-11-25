@@ -1,6 +1,567 @@
 {
   "components": {
     "schemas": {
+      "Doctrine": {
+        "properties": {
+          "doctrine_id": {
+            "title": "Doctrine Id",
+            "type": "integer"
+          },
+          "fits": {
+            "items": {
+              "$ref": "#/components/schemas/DoctrineFit"
+            },
+            "title": "Fits",
+            "type": "array"
+          },
+          "lead_ship_type_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Ship Type Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doctrine_id",
+          "name",
+          "lead_ship_type_id",
+          "fits"
+        ],
+        "title": "Doctrine",
+        "type": "object"
+      },
+      "DoctrineDetail": {
+        "properties": {
+          "doctrine_id": {
+            "title": "Doctrine Id",
+            "type": "integer"
+          },
+          "fits": {
+            "items": {
+              "$ref": "#/components/schemas/DoctrineFitDetail"
+            },
+            "title": "Fits",
+            "type": "array"
+          },
+          "lead_ship_type_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lead Ship Type Id"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "updated_at",
+          "doctrine_id",
+          "name",
+          "lead_ship_type_id",
+          "fits"
+        ],
+        "title": "DoctrineDetail",
+        "type": "object"
+      },
+      "DoctrineFit": {
+        "properties": {
+          "fit_id": {
+            "title": "Fit Id",
+            "type": "integer"
+          },
+          "fit_name": {
+            "title": "Fit Name",
+            "type": "string"
+          },
+          "fits_on_mkt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Complete fits the market stock supports (the scarcest item decides).",
+            "title": "Fits On Mkt"
+          },
+          "friendly_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Friendly Name"
+          },
+          "market_flag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Flag"
+          },
+          "readiness_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fits_on_mkt as a percent of target, capped at 100; null without a target.",
+            "title": "Readiness Pct"
+          },
+          "ship_name": {
+            "title": "Ship Name",
+            "type": "string"
+          },
+          "ship_type_id": {
+            "title": "Ship Type Id",
+            "type": "integer"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stock target from ship_targets; null if none set.",
+            "title": "Target"
+          }
+        },
+        "required": [
+          "fit_id",
+          "fit_name",
+          "ship_type_id",
+          "ship_name",
+          "target",
+          "fits_on_mkt",
+          "readiness_pct",
+          "market_flag",
+          "friendly_name"
+        ],
+        "title": "DoctrineFit",
+        "type": "object"
+      },
+      "DoctrineFitDetail": {
+        "properties": {
+          "fit_id": {
+            "title": "Fit Id",
+            "type": "integer"
+          },
+          "fit_name": {
+            "title": "Fit Name",
+            "type": "string"
+          },
+          "fits_on_mkt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Complete fits the market stock supports (the scarcest item decides).",
+            "title": "Fits On Mkt"
+          },
+          "friendly_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Friendly Name"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FitItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "market_flag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Flag"
+          },
+          "readiness_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fits_on_mkt as a percent of target, capped at 100; null without a target.",
+            "title": "Readiness Pct"
+          },
+          "ship_name": {
+            "title": "Ship Name",
+            "type": "string"
+          },
+          "ship_type_id": {
+            "title": "Ship Type Id",
+            "type": "integer"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stock target from ship_targets; null if none set.",
+            "title": "Target"
+          }
+        },
+        "required": [
+          "fit_id",
+          "fit_name",
+          "ship_type_id",
+          "ship_name",
+          "target",
+          "fits_on_mkt",
+          "readiness_pct",
+          "market_flag",
+          "friendly_name",
+          "items"
+        ],
+        "title": "DoctrineFitDetail",
+        "type": "object"
+      },
+      "DoctrineList": {
+        "properties": {
+          "doctrines": {
+            "items": {
+              "$ref": "#/components/schemas/Doctrine"
+            },
+            "title": "Doctrines",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "updated_at",
+          "doctrines"
+        ],
+        "title": "DoctrineList",
+        "type": "object"
+      },
+      "FitDetail": {
+        "properties": {
+          "doctrines": {
+            "items": {
+              "$ref": "#/components/schemas/FitDoctrine"
+            },
+            "title": "Doctrines",
+            "type": "array"
+          },
+          "fit_id": {
+            "title": "Fit Id",
+            "type": "integer"
+          },
+          "fit_name": {
+            "title": "Fit Name",
+            "type": "string"
+          },
+          "fits_on_mkt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Complete fits the market stock supports (the scarcest item decides).",
+            "title": "Fits On Mkt"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/FitItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "readiness_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fits_on_mkt as a percent of target, capped at 100; null without a target.",
+            "title": "Readiness Pct"
+          },
+          "ship_name": {
+            "title": "Ship Name",
+            "type": "string"
+          },
+          "ship_type_id": {
+            "title": "Ship Type Id",
+            "type": "integer"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stock target from ship_targets; null if none set.",
+            "title": "Target"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "fit_id",
+          "fit_name",
+          "ship_type_id",
+          "ship_name",
+          "target",
+          "fits_on_mkt",
+          "readiness_pct",
+          "updated_at",
+          "doctrines",
+          "items"
+        ],
+        "title": "FitDetail",
+        "type": "object"
+      },
+      "FitDoctrine": {
+        "properties": {
+          "doctrine_id": {
+            "title": "Doctrine Id",
+            "type": "integer"
+          },
+          "doctrine_name": {
+            "title": "Doctrine Name",
+            "type": "string"
+          },
+          "friendly_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Friendly Name"
+          },
+          "market_flag": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Flag"
+          }
+        },
+        "required": [
+          "doctrine_id",
+          "doctrine_name",
+          "market_flag",
+          "friendly_name"
+        ],
+        "title": "FitDoctrine",
+        "type": "object"
+      },
+      "FitItem": {
+        "properties": {
+          "avg_vol": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avg Vol"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days of stock at the average daily volume.",
+            "title": "Days"
+          },
+          "fit_qty": {
+            "description": "Units of this item in one fit.",
+            "title": "Fit Qty",
+            "type": "integer"
+          },
+          "fits_on_mkt": {
+            "description": "Complete fits this item's market stock supports.",
+            "title": "Fits On Mkt",
+            "type": "integer"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price"
+          },
+          "total_stock": {
+            "title": "Total Stock",
+            "type": "integer"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "type_name": {
+            "title": "Type Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_id",
+          "type_name",
+          "fit_qty",
+          "fits_on_mkt",
+          "total_stock",
+          "price",
+          "avg_vol",
+          "days",
+          "group_name",
+          "category_name"
+        ],
+        "title": "FitItem",
+        "type": "object"
+      },
+      "Freshness": {
+        "properties": {
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/TableFreshness"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tables"
+        ],
+        "title": "Freshness",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -53,6 +614,51 @@
         "title": "HistoryDay",
         "type": "object"
       },
+      "JitaPrice": {
+        "properties": {
+          "buy_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buy Price"
+          },
+          "sell_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sell Price"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "sell_price",
+          "buy_price",
+          "updated_at"
+        ],
+        "title": "JitaPrice",
+        "type": "object"
+      },
       "MarketHistory": {
         "properties": {
           "fetched_at": {
@@ -84,6 +690,300 @@
           "history"
         ],
         "title": "MarketHistory",
+        "type": "object"
+      },
+      "MarketStat": {
+        "properties": {
+          "avg_price": {
+            "title": "Avg Price",
+            "type": "number"
+          },
+          "avg_volume": {
+            "description": "Average daily volume traded.",
+            "title": "Avg Volume",
+            "type": "number"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "category_name": {
+            "title": "Category Name",
+            "type": "string"
+          },
+          "days_remaining": {
+            "description": "Days of stock at the average daily volume.",
+            "title": "Days Remaining",
+            "type": "number"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "integer"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "min_price": {
+            "title": "Min Price",
+            "type": "number"
+          },
+          "price": {
+            "description": "Current lowest sell price in the market.",
+            "title": "Price",
+            "type": "number"
+          },
+          "total_volume_remain": {
+            "description": "Units on sale in the market.",
+            "title": "Total Volume Remain",
+            "type": "integer"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "type_name": {
+            "title": "Type Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_id",
+          "type_name",
+          "group_id",
+          "group_name",
+          "category_id",
+          "category_name",
+          "price",
+          "min_price",
+          "avg_price",
+          "avg_volume",
+          "total_volume_remain",
+          "days_remaining"
+        ],
+        "title": "MarketStat",
+        "type": "object"
+      },
+      "MarketStatDetail": {
+        "properties": {
+          "avg_price": {
+            "title": "Avg Price",
+            "type": "number"
+          },
+          "avg_volume": {
+            "description": "Average daily volume traded.",
+            "title": "Avg Volume",
+            "type": "number"
+          },
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "category_name": {
+            "title": "Category Name",
+            "type": "string"
+          },
+          "days_remaining": {
+            "description": "Days of stock at the average daily volume.",
+            "title": "Days Remaining",
+            "type": "number"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "integer"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "jita": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JitaPrice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Jita prices, or null if not tracked."
+          },
+          "min_price": {
+            "title": "Min Price",
+            "type": "number"
+          },
+          "price": {
+            "description": "Current lowest sell price in the market.",
+            "title": "Price",
+            "type": "number"
+          },
+          "total_volume_remain": {
+            "description": "Units on sale in the market.",
+            "title": "Total Volume Remain",
+            "type": "integer"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "type_name": {
+            "title": "Type Name",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "type_id",
+          "type_name",
+          "group_id",
+          "group_name",
+          "category_id",
+          "category_name",
+          "price",
+          "min_price",
+          "avg_price",
+          "avg_volume",
+          "total_volume_remain",
+          "days_remaining",
+          "updated_at",
+          "jita"
+        ],
+        "title": "MarketStatDetail",
+        "type": "object"
+      },
+      "MarketStatList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MarketStat"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "updated_at",
+          "items"
+        ],
+        "title": "MarketStatList",
+        "type": "object"
+      },
+      "Order": {
+        "properties": {
+          "duration": {
+            "description": "Order duration in days.",
+            "title": "Duration",
+            "type": "integer"
+          },
+          "issued": {
+            "format": "date-time",
+            "title": "Issued",
+            "type": "string"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "integer"
+          },
+          "price": {
+            "title": "Price",
+            "type": "number"
+          },
+          "volume_remain": {
+            "title": "Volume Remain",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id",
+          "price",
+          "volume_remain",
+          "issued",
+          "duration"
+        ],
+        "title": "Order",
+        "type": "object"
+      },
+      "OrderBook": {
+        "properties": {
+          "buy": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Order"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Buy orders, highest first; null if not requested with `side`.",
+            "title": "Buy"
+          },
+          "sell": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Order"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sell orders, cheapest first; null if not requested with `side`.",
+            "title": "Sell"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "type_id",
+          "updated_at",
+          "sell",
+          "buy"
+        ],
+        "title": "OrderBook",
         "type": "object"
       },
       "Region": {
@@ -134,6 +1034,138 @@
         "title": "RegionList",
         "type": "object"
       },
+      "ReplicaHistory": {
+        "properties": {
+          "history": {
+            "description": "Oldest first.",
+            "items": {
+              "$ref": "#/components/schemas/ReplicaHistoryDay"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed the source table (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "type_id",
+          "updated_at",
+          "history"
+        ],
+        "title": "ReplicaHistory",
+        "type": "object"
+      },
+      "ReplicaHistoryDay": {
+        "properties": {
+          "average": {
+            "title": "Average",
+            "type": "number"
+          },
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "highest": {
+            "title": "Highest",
+            "type": "number"
+          },
+          "lowest": {
+            "title": "Lowest",
+            "type": "number"
+          },
+          "order_count": {
+            "title": "Order Count",
+            "type": "integer"
+          },
+          "volume": {
+            "title": "Volume",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "date",
+          "average",
+          "volume",
+          "highest",
+          "lowest",
+          "order_count"
+        ],
+        "title": "ReplicaHistoryDay",
+        "type": "object"
+      },
+      "TableFreshness": {
+        "properties": {
+          "table": {
+            "title": "Table",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "table",
+          "updated_at"
+        ],
+        "title": "TableFreshness",
+        "type": "object"
+      },
+      "TypeInfo": {
+        "properties": {
+          "category_id": {
+            "title": "Category Id",
+            "type": "integer"
+          },
+          "category_name": {
+            "title": "Category Name",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "integer"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "type_name": {
+            "title": "Type Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type_id",
+          "type_name",
+          "group_id",
+          "group_name",
+          "category_id",
+          "category_name"
+        ],
+        "title": "TypeInfo",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -173,11 +1205,27 @@
         ],
         "title": "ValidationError",
         "type": "object"
+      },
+      "Watchlist": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/TypeInfo"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Watchlist",
+        "type": "object"
       }
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "description": "Toy tokens: `token-alice` (MARKETS), `token-bob` (none)",
+        "description": "Toy tokens: `token-alice` (MARKETS, DOCTRINES), `token-bob` (none)",
         "scheme": "bearer",
         "type": "http"
       }
@@ -190,6 +1238,494 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/doctrines": {
+      "get": {
+        "description": "Every doctrine with the market readiness of each of its fits.",
+        "operationId": "list_doctrines_api_doctrines_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctrineList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Doctrines",
+        "tags": [
+          "doctrines"
+        ]
+      }
+    },
+    "/api/doctrines/{doctrine_id}": {
+      "get": {
+        "description": "One doctrine with each fit's readiness and item stock.",
+        "operationId": "get_doctrine_api_doctrines__doctrine_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "doctrine_id",
+            "required": true,
+            "schema": {
+              "title": "Doctrine Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctrineDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Doctrine",
+        "tags": [
+          "doctrines"
+        ]
+      }
+    },
+    "/api/fits/{fit_id}": {
+      "get": {
+        "description": "One fit with its readiness, item stock and the doctrines that use it.",
+        "operationId": "get_fit_api_fits__fit_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "fit_id",
+            "required": true,
+            "schema": {
+              "title": "Fit Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FitDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "404": {
+            "description": "Not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Fit",
+        "tags": [
+          "doctrines"
+        ]
+      }
+    },
+    "/api/freshness": {
+      "get": {
+        "description": "When each table the API serves was last refreshed upstream.",
+        "operationId": "freshness_api_freshness_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Freshness"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Freshness",
+        "tags": [
+          "freshness"
+        ]
+      }
+    },
+    "/api/market/history/{type_id}": {
+      "get": {
+        "description": "Daily history for one type. The window ends at the latest day upstream has loaded\n(usually yesterday), not today. A type with no history returns an empty list.",
+        "operationId": "get_history_api_market_history__type_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "type_id",
+            "required": true,
+            "schema": {
+              "title": "Type Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Days of history, ending at the latest day.",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Days of history, ending at the latest day.",
+              "maximum": 730,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplicaHistory"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get History",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/orders/{type_id}": {
+      "get": {
+        "description": "Open orders for one type. A type with no orders returns empty lists.",
+        "operationId": "get_orders_api_market_orders__type_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "type_id",
+            "required": true,
+            "schema": {
+              "title": "Type Id",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only this side; default both.",
+            "in": "query",
+            "name": "side",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "sell",
+                    "buy"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this side; default both.",
+              "title": "Side"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderBook"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Orders",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/stats": {
+      "get": {
+        "description": "Market stats for every tracked type. Repeat a filter to match any of its values;\ndifferent filters must all match.",
+        "operationId": "list_stats_api_market_stats_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "category_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Type Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketStatList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Stats",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/stats/{type_id}": {
+      "get": {
+        "operationId": "get_stat_api_market_stats__type_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "type_id",
+            "required": true,
+            "schema": {
+              "title": "Type Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketStatDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "404": {
+            "description": "Type not tracked"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Stat",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/market/watchlist": {
+      "get": {
+        "description": "Types the market tracks.",
+        "operationId": "get_watchlist_api_market_watchlist_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watchlist"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Watchlist",
+        "tags": [
+          "market"
+        ]
+      }
+    },
     "/api/markets/regions": {
       "get": {
         "operationId": "list_regions_api_markets_regions_get",

@@ -1,13 +1,12 @@
-import datetime as dt
-import hashlib
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import BaseModel
 from sqlalchemy import select
 
 from wcapi.api import schemas
 from wcapi.api.auth import require_feature
+from wcapi.api.caching import cached as _cached
+from wcapi.api.caching import utc as _utc
 from wcapi.api.deps import Session
 from wcapi.db import models
 
@@ -16,22 +15,6 @@ router = APIRouter(
     tags=["markets"],
     dependencies=[Depends(require_feature("MARKETS"))],
 )
-
-CACHE_CONTROL = "private, max-age=300"
-
-
-def _utc(value: dt.datetime) -> dt.datetime:
-    return value.replace(tzinfo=dt.UTC)
-
-
-def _cached(request: Request, response: Response, body: BaseModel) -> Response | None:
-    """Set ETag/Cache-Control on `response`; return a bare 304 if the client is current."""
-    etag = f'"{hashlib.sha256(body.model_dump_json().encode()).hexdigest()[:32]}"'
-    headers = {"ETag": etag, "Cache-Control": CACHE_CONTROL}
-    if request.headers.get("If-None-Match") == etag:
-        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
-    response.headers.update(headers)
-    return None
 
 
 @router.get(

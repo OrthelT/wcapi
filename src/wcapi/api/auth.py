@@ -19,11 +19,13 @@ class User(BaseModel):
 
 # token -> user. Toy data only.
 FAKE_USERS: dict[str, User] = {
-    "token-alice": User(username="alice", features=frozenset({"MARKETS"})),
+    "token-alice": User(username="alice", features=frozenset({"MARKETS", "DOCTRINES"})),
     "token-bob": User(username="bob"),
 }
 
-bearer_scheme = HTTPBearer(description="Toy tokens: `token-alice` (MARKETS), `token-bob` (none)")
+bearer_scheme = HTTPBearer(
+    description="Toy tokens: `token-alice` (MARKETS, DOCTRINES), `token-bob` (none)"
+)
 
 
 async def authenticate_jwt(

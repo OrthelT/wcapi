@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from wcapi.api.routers import markets
+from wcapi.api.routers import doctrines, freshness, market, markets
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
 
@@ -39,6 +39,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_age=600,
     )
     app.include_router(markets.router, prefix="/api")
+    app.include_router(freshness.router, prefix="/api")
+    app.include_router(market.router, prefix="/api")
+    app.include_router(doctrines.router, prefix="/api")
     return app
 
 

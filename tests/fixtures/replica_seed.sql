@@ -6,6 +6,8 @@
 --     doctrine_fits.target (10), and ship_targets is the one that counts.
 --   * fit 40 has no ship_targets row: readiness must be reported as unknown, not defaulted.
 --   * doctrine 30's name is Chinese; lead_ships.doctrine_name is mojibake, as upstream.
+--   * doctrine 30's row for fit 39 names the wrong fit and ship ('Raven', 638), like upstream's
+--     mis-keyed rows for fits 994-996: the fit's items and ship_targets say Hurricane.
 --   * ship_targets.created_at uses several text formats, as upstream.
 
 INSERT INTO updatelog (table_name, timestamp) VALUES
@@ -45,7 +47,7 @@ INSERT INTO watchlist VALUES
 INSERT INTO doctrine_fits (doctrine_name, fit_name, ship_type_id, doctrine_id, fit_id, ship_name, target, market_flag, friendly_name) VALUES
   ('Hurricane Fleet', 'WC Hurricane',    24702, 21, 39, 'Hurricane', 10, 'primary',    'Hurricane'),
   ('Hurricane Fleet', 'WC Hurricane Alt', 24702, 21, 40, 'Hurricane', 5,  'both',       NULL),
-  ('冬季飓风',         'WC Hurricane',    24702, 30, 39, 'Hurricane', 10, 'deployment', 'Hurricane');
+  ('冬季飓风',         'Raven',           638,   30, 39, 'Raven',     10, 'deployment', 'Hurricane');
 
 INSERT INTO ship_targets (fit_id, fit_name, ship_id, ship_name, ship_target, created_at) VALUES
   (39, 'WC Hurricane', 24702, 'Hurricane', 20, '2026-05-16 21:41:09');
