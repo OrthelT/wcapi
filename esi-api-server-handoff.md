@@ -66,5 +66,6 @@ Unit files, the Caddyfile and an env template are in `deploy/`. Step-by-step com
 - The API caches EVE ESI data and serves it through an OpenAPI 3 REST API to several frontend apps built by collaborators.
 - **The ESI fetcher runs as its own systemd service or timer, not inside the API's `lifespan`.** With multiple workers, in-process schedulers run once per worker, duplicating ESI calls and burning the ESI error limit.
 - SQLite/Turso local: enable WAL and a `busy_timeout`. The fetcher is the only writer; API workers only read.
+- Turso locks the database file to one process by default. `make_engine` turns on Turso's experimental `multiprocess_wal` feature so the API workers can read while the fetcher is connected. The data is a cache that can be rebuilt from ESI, which limits the risk of using an experimental feature.
 - Identity will use EVE SSO, with roles in a DB table mapping character IDs to roles.
 - CORS must be configured explicitly. Public read-only data can use `allow_origins=["*"]` without credentials. Authenticated routes need an explicit list of allowed origins.
