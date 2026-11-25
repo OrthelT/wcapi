@@ -24,7 +24,7 @@ The Mac's host key entry for the server already exists, so no fingerprint prompt
 
 ## Access constraints — read before running anything
 
-- **`sudo` asks for `orthel`'s password.** A non-interactive shell cannot answer that prompt. Don't try to work around it. Either hand sudo commands to the user to run, or ask the user whether they want a temporary `NOPASSWD` sudoers drop-in, to be removed once setup is done.
+- **Temporary passwordless sudo.** Since 2026-11-25, `/etc/sudoers.d/90-orthel-nopasswd` gives `orthel` sudo without a password so Claude can run `sudo -n` over SSH. Remove it when setup is finished: `sudo rm /etc/sudoers.d/90-orthel-nopasswd`. After that, `sudo` prompts again and non-interactive shells must hand sudo commands to the user.
 - **fail2ban is installed.** Repeated failed logins ban the source IP for about 10 minutes. The user's IP has already been banned once. If a connection fails with "No route to host", stop retrying and wait, or ask the user to check `fail2ban-client status sshd` from an open session.
 - **Never lock out SSH.** Before changing sshd config, firewall rules or the network, make sure the user has a working session open. After the change, confirm that a *new* `ssh orthel@…` connection succeeds before calling it done.
 - The Hetzner web console (`>_` in the server page) is the fallback if SSH breaks. It needs the root password, which only the user has.
@@ -32,15 +32,18 @@ The Mac's host key entry for the server already exists, so no fingerprint prompt
 ## Current state
 
 Done:
-- `apt full-upgrade` and reboot
+- `apt full-upgrade` and reboot (kernel `7.0.0-44`, 2026-11-25)
 - `ufw`, `fail2ban`, `unattended-upgrades` and `git` installed
 - `orthel` created, given sudo, root's `authorized_keys` copied over; key login confirmed
 - Hetzner Cloud Firewall attached, allowing inbound TCP 22, 80, 443 and ICMP
 - DNS at GoDaddy: `A` and `AAAA` records for `api` point at the server
+- SSH hardening: `/etc/ssh/sshd_config.d/00-hardening.conf`. `sshd -T` reports `permitrootlogin no`, `passwordauthentication no`, `kbdinteractiveauthentication no`.
+- Deployed per `deploy/README.md` (2026-11-25): `api` user, uv in `/usr/local/bin`, read-only GitHub deploy key, `esi-worker` and `esi-api` running under systemd, Caddy 2.11 with a Let's Encrypt certificate. `https://api.wintercomarkets.space/api/markets/regions` returns 200 with a token and 401 without.
+- `orthel` also has Neovim 0.12.6 and tree-sitter in `~/.local/bin`, with the LazyVim config copied from the workstation.
 
-Not done or unverified:
-- SSH hardening drop-in (`/etc/ssh/sshd_config.d/00-hardening.conf` with `PermitRootLogin no` and `PasswordAuthentication no`). Verify with `sudo sshd -T | grep -Ei 'permitrootlogin|passwordauthentication'`. The `00-` prefix matters: sshd keeps the first value it reads, and `50-cloud-init.conf` may set `PasswordAuthentication yes`.
-- **ufw is inactive.** This is deliberate for now; the Hetzner firewall is the active layer. Don't enable ufw without asking. If the user wants it, run `ufw allow OpenSSH` and `ufw allow 80,443/tcp` *before* `ufw enable`.
+Not done:
+- **ufw is inactive.** This is deliberate; the Hetzner firewall is the active layer. Don't enable ufw without asking. If the user wants it, run `ufw allow OpenSSH` and `ufw allow 80,443/tcp` *before* `ufw enable`.
+- Remove the temporary passwordless sudo drop-in when setup is finished.
 
 ## DNS notes
 
