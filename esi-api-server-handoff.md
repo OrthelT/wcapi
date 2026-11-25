@@ -47,21 +47,19 @@ Not done or unverified:
 - The bare `wintercomarkets.space` uses GoDaddy forwarding to the user's Streamlit app. Don't change it.
 - Only the `api` subdomain points at this server.
 
-## Planned deployment
+## Deployment
+
+Unit files, the Caddyfile and an env template are in `deploy/`. Step-by-step commands are in
+`deploy/README.md`. Summary:
 
 1. System user `api` with home `/opt/esi-api`; code at `/opt/esi-api/app`; writable data at `/opt/esi-api/data`.
 2. uv installed to `/usr/local/bin`. Run `uv sync --frozen --no-dev` as `api` with `UV_PYTHON_INSTALL_DIR=/opt/esi-api/python`. Otherwise the venv symlinks into another user's home and the service fails.
-3. Secrets in `/etc/esi-api.env` (mode 600, owned by root), loaded by systemd `EnvironmentFile`, read in the app via `pydantic-settings`.
-4. systemd unit `esi-api.service` running `.venv/bin/fastapi run app/main.py --host 127.0.0.1 --port 8000 --workers 2`, with hardening (`ProtectSystem=strict`, `ReadWritePaths=/opt/esi-api/data`, etc.).
-   - Use `fastapi run --workers` or `uvicorn --workers`. FastAPI's deployment docs no longer show Gunicorn with Uvicorn workers.
-5. Caddy from the official apt repo as reverse proxy with automatic TLS:
-   ```
-   api.wintercomarkets.space {
-       encode zstd gzip
-       reverse_proxy 127.0.0.1:8000
-   }
-   ```
-6. Deploys: `git pull`, then `uv sync`, then `systemctl restart esi-api`.
+3. Settings in `/etc/esi-api.env` (mode 600, owned by root), loaded by systemd `EnvironmentFile`, read in the app via `pydantic-settings`.
+4. Two systemd units with hardening (`ProtectSystem=strict`, `ReadWritePaths=/opt/esi-api/data`, etc.):
+   - `esi-worker.service` runs `.venv/bin/wcapi-worker` (one process; sole DB writer).
+   - `esi-api.service` runs `.venv/bin/uvicorn wcapi.api.main:app --host 127.0.0.1 --port 8000 --workers 2`. The project depends on `uvicorn` directly, not `fastapi[standard]`, so the `fastapi` CLI isn't installed.
+5. Caddy from the official apt repo as reverse proxy with automatic TLS (`deploy/Caddyfile`).
+6. Deploys: `git pull`, then `uv sync`, then `systemctl restart esi-worker esi-api`.
 
 ## Application design constraints
 

@@ -47,6 +47,8 @@ async def run_job(
 
 async def main() -> None:
     settings = get_settings()
+    if not settings.esi_contact:
+        raise SystemExit("WCAPI_ESI_CONTACT is not set; ESI requires a contact in the User-Agent")
     engine = make_engine(settings.database_url)
     await init_db(engine)
     maker = make_sessionmaker(engine)
