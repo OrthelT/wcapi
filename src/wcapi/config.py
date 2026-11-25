@@ -1,5 +1,6 @@
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,6 +8,14 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="WCAPI_", env_file=".env", extra="ignore")
 
     database_url: str = "sqlite+aioturso:///wcapi.db"
+
+    # Turso Cloud source for the local replica. The sync process refuses to start without both.
+    turso_url: str | None = None
+    turso_auth_token: SecretStr | None = None
+    # Local replica file the sync process writes and the API reads (via database_url).
+    replica_path: str = "wcmktnewkeep.db"
+    # Minutes to wait after a pull *finishes* before the next pull.
+    sync_interval_minutes: float = 5
 
     esi_base_url: str = "https://esi.evetech.net"
     # Pinned in one place; bump deliberately after reviewing ESI changelog.

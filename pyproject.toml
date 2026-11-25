@@ -25,6 +25,7 @@ dev = [
 
 [project.scripts]
 wcapi-worker = "wcapi.worker.main:run"
+wcapi-sync = "wcapi.sync.main:run"
 
 [build-system]
 requires = ["hatchling"]
