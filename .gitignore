@@ -11,7 +11,7 @@ wheels/
 
 # Local databases
 *.db
-*.db-shm
-*.db-wal
+# SQLite WAL files and Turso sync metadata (-wal, -shm, -info, -changes, -tshm)
+*.db-*
 .env
 dev.py
