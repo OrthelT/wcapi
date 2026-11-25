@@ -41,6 +41,8 @@ src = ["src", "tests"]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
 
 [tool.pyright]
+# Explicit so basedpyright in editors matches CI's pyright instead of its stricter default.
+typeCheckingMode = "standard"
 include = ["src", "tests"]
 venvPath = "."
 venv = ".venv"
