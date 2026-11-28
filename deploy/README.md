@@ -11,13 +11,16 @@ Layout:
 | `/opt/esi-api` | `api` | home of the `api` system user |
 | `/opt/esi-api/app` | `api` | git checkout and `.venv` |
 | `/opt/esi-api/python` | `api` | uv-managed Python used by the venv |
-| `/opt/esi-api/data` | `api` | SQLite database (the only writable path for the services) |
+| `/opt/esi-api/data` | `api` | replica `wcmktnewkeep.db` and its sync files (the only writable path for the services) |
 | `/etc/esi-api.env` | `root`, mode 600 | settings for both services |
+| `/etc/wcapi-sync.env` | `root`, mode 600 | Turso Cloud URL and token, read by `wcapi-sync` only |
 
 Two services run from the same checkout:
 
-- `esi-worker` fetches from ESI and is the only database writer. It creates the tables on startup.
-- `esi-api` serves `/api` on `127.0.0.1:8000` with 2 uvicorn workers. Caddy proxies to it.
+- `wcapi-sync` pulls Turso Cloud changes into the replica every 5 minutes. It is the only writer.
+  Its first run downloads the whole database (about 214 MB).
+- `esi-api` serves `/api` on `127.0.0.1:8000` with 2 uvicorn workers. Caddy proxies to it. It
+  refuses to start until the replica file exists.
 
 ## First deploy
 
@@ -67,25 +70,26 @@ into another user's home and the services can't start.
 
 ```bash
 sudo install -m 600 -o root -g root /opt/esi-api/app/deploy/esi-api.env.example /etc/esi-api.env
-sudo nano /etc/esi-api.env    # set WCAPI_ESI_CONTACT
+sudo install -m 600 -o root -g root /opt/esi-api/app/deploy/wcapi-sync.env.example /etc/wcapi-sync.env
+sudo nano /etc/wcapi-sync.env   # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
 ```
 
-### 6. Worker first, then the API
+Type the token into the editor rather than passing it on a command line, where it would land in
+shell history.
+
+### 6. Sync first, then the API
 
 ```bash
 sudo install -m 644 -t /etc/systemd/system \
-  /opt/esi-api/app/deploy/esi-worker.service /opt/esi-api/app/deploy/esi-api.service
+  /opt/esi-api/app/deploy/wcapi-sync.service /opt/esi-api/app/deploy/esi-api.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now esi-worker
-journalctl -u esi-worker -f   # wait for the regions and history jobs to log, then Ctrl-C
-sudo ls -l /opt/esi-api/data  # wcapi.db and wcapi.db-wal should exist
+sudo systemctl enable --now wcapi-sync
+journalctl -u wcapi-sync -f   # wait for "pull ok", then Ctrl-C
+sudo ls -l /opt/esi-api/data  # wcmktnewkeep.db (about 214 MB) and its sync files
 
 sudo systemctl enable --now esi-api
-curl -s -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/markets/regions | head -c 300
+curl -s -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/freshness
 ```
-
-The API returns 500 ("no such table") if it runs before the worker has created the tables. Start
-the worker first on a fresh database.
 
 ### 7. Caddy (TLS and reverse proxy)
 
@@ -109,7 +113,7 @@ journalctl -u caddy --since "5 min ago" | grep -i certificate
 ### 8. Check from your workstation
 
 ```bash
-URL=https://api.wintercomarkets.space/api/markets/regions
+URL=https://api.wintercomarkets.space/api/market/watchlist
 AUTH="Authorization: Bearer token-alice"
 curl -si --compressed -H "$AUTH" "$URL" | grep -iE '^(HTTP|etag|cache-control|content-encoding)'
 
@@ -128,8 +132,27 @@ suffix from incoming `If-None-Match`, so the app's comparison still matches. Che
 sudo -u api -H git -C /opt/esi-api/app pull
 sudo -u api -H env UV_PYTHON_INSTALL_DIR=/opt/esi-api/python UV_PYTHON_PREFERENCE=only-managed \
   uv sync --directory /opt/esi-api/app --frozen --no-dev --compile-bytecode
-sudo systemctl restart esi-worker esi-api
+sudo systemctl restart wcapi-sync esi-api
 ```
 
 If a file in `deploy/` changed, reinstall it as in steps 6–7 and run `sudo systemctl daemon-reload`
 (units) or `sudo systemctl reload caddy` (Caddyfile) before restarting.
+
+## Migrating from the ESI prototype
+
+For a server set up with the old `esi-worker` service (git tag `prototype-esi`):
+
+```bash
+cd /
+sudo systemctl disable --now esi-worker
+sudo rm /etc/systemd/system/esi-worker.service
+
+sudo -u api -H git -C /opt/esi-api/app pull
+sudo -u api -H env UV_PYTHON_INSTALL_DIR=/opt/esi-api/python UV_PYTHON_PREFERENCE=only-managed \
+  uv sync --directory /opt/esi-api/app --frozen --no-dev --compile-bytecode
+```
+
+Then replace `/etc/esi-api.env` and create `/etc/wcapi-sync.env` as in step 5, and run step 6.
+`/etc/esi-api.env` must no longer set `WCAPI_DATABASE_URL`, or the API keeps reading the old
+database. When the new API works, remove the prototype database:
+`sudo rm /opt/esi-api/data/wcapi.db*`.

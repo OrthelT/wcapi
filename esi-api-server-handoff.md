@@ -57,18 +57,18 @@ Unit files, the Caddyfile and an env template are in `deploy/`. Step-by-step com
 
 1. System user `api` with home `/opt/esi-api`; code at `/opt/esi-api/app`; writable data at `/opt/esi-api/data`.
 2. uv installed to `/usr/local/bin`. Run `uv sync --frozen --no-dev` as `api` with `UV_PYTHON_INSTALL_DIR=/opt/esi-api/python`. Otherwise the venv symlinks into another user's home and the service fails.
-3. Settings in `/etc/esi-api.env` (mode 600, owned by root), loaded by systemd `EnvironmentFile`, read in the app via `pydantic-settings`.
+3. Settings in `/etc/esi-api.env`, plus the Turso Cloud URL and token in `/etc/wcapi-sync.env` (both mode 600, owned by root), loaded by systemd `EnvironmentFile`, read in the app via `pydantic-settings`.
 4. Two systemd units with hardening (`ProtectSystem=strict`, `ReadWritePaths=/opt/esi-api/data`, etc.):
-   - `esi-worker.service` runs `.venv/bin/wcapi-worker` (one process; sole DB writer).
+   - `wcapi-sync.service` runs `.venv/bin/wcapi-sync` (one process; sole writer of the replica). It replaced the prototype's `esi-worker.service`.
    - `esi-api.service` runs `.venv/bin/uvicorn wcapi.api.main:app --host 127.0.0.1 --port 8000 --workers 2`. The project depends on `uvicorn` directly, not `fastapi[standard]`, so the `fastapi` CLI isn't installed.
 5. Caddy from the official apt repo as reverse proxy with automatic TLS (`deploy/Caddyfile`).
-6. Deploys: `git pull`, then `uv sync`, then `systemctl restart esi-worker esi-api`.
+6. Deploys: `git pull`, then `uv sync`, then `systemctl restart wcapi-sync esi-api`.
 
 ## Application design constraints
 
-- The API caches EVE ESI data and serves it through an OpenAPI 3 REST API to several frontend apps built by collaborators.
-- **The ESI fetcher runs as its own systemd service or timer, not inside the API's `lifespan`.** With multiple workers, in-process schedulers run once per worker, duplicating ESI calls and burning the ESI error limit.
-- SQLite/Turso local: enable WAL and a `busy_timeout`. The fetcher is the only writer; API workers only read.
-- Turso locks the database file to one process by default. `make_engine` turns on Turso's experimental `multiprocess_wal` feature so the API workers can read while the fetcher is connected. The data is a cache that can be rebuilt from ESI, which limits the risk of using an experimental feature.
+- The API serves a local replica of `wcmktnewkeep.db` (built by mkts_backend in Turso Cloud) through an OpenAPI 3 REST API to several frontend apps built by collaborators. It never calls ESI. The ESI-ingest prototype is at git tag `prototype-esi`.
+- **The sync process runs as its own systemd service, not inside the API's `lifespan`.** With multiple workers, in-process schedulers run once per worker.
+- SQLite/Turso local: enable WAL and a `busy_timeout`. The sync process is the only writer; API workers only read.
+- Turso locks the database file to one process by default. The sync process and `make_engine` both turn on Turso's experimental `multiprocess_wal` feature so the API workers can read while a pull runs. The replica can be rebuilt from Turso Cloud, which limits the risk of using an experimental feature.
 - Identity will use EVE SSO, with roles in a DB table mapping character IDs to roles.
 - CORS must be configured explicitly. Public read-only data can use `allow_origins=["*"]` without credentials. Authenticated routes need an explicit list of allowed origins.

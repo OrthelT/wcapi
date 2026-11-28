@@ -9,7 +9,7 @@ def test_committed_openapi_matches_app():
     )
 
 
-def test_markets_declares_bearer_security():
+def test_routes_declare_bearer_security():
     spec = app.openapi()
-    op = spec["paths"]["/api/markets/regions"]["get"]
-    assert op["security"] == [{"HTTPBearer": []}]
+    for path in ("/api/freshness", "/api/market/stats", "/api/doctrines"):
+        assert spec["paths"][path]["get"]["security"] == [{"HTTPBearer": []}], path
