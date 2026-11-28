@@ -38,7 +38,8 @@ Done:
 - Hetzner Cloud Firewall attached, allowing inbound TCP 22, 80, 443 and ICMP
 - DNS at GoDaddy: `A` and `AAAA` records for `api` point at the server
 - SSH hardening: `/etc/ssh/sshd_config.d/00-hardening.conf`. `sshd -T` reports `permitrootlogin no`, `passwordauthentication no`, `kbdinteractiveauthentication no`.
-- Deployed per `deploy/README.md` (2026-11-25): `api` user, uv in `/usr/local/bin`, read-only GitHub deploy key, `esi-worker` and `esi-api` running under systemd, Caddy 2.11 with a Let's Encrypt certificate. `https://api.wintercomarkets.space/api/markets/regions` returns 200 with a token and 401 without.
+- Deployed per `deploy/README.md` (2026-11-25): `api` user, uv in `/usr/local/bin`, read-only GitHub deploy key, Caddy 2.11 with a Let's Encrypt certificate.
+- Migrated to the production design (2026-11-28): `esi-worker` disabled and its unit removed; `wcapi-sync` and `esi-api` running under systemd; replica at `/opt/esi-api/data/wcmktnewkeep.db`; Turso Cloud URL and token in `/etc/wcapi-sync.env`. All `/api` routes return 200 with `token-alice`, 401 without a token, 403 for `token-bob`; conditional requests through Caddy return 304. The prototype's `wcapi.db*` files are still in `/opt/esi-api/data`.
 - `orthel` also has Neovim 0.12.6 and tree-sitter in `~/.local/bin`, with the LazyVim config copied from the workstation.
 
 Not done:
