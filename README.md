@@ -1,48 +1,73 @@
 # wcapi
 
-Caches EVE Online ESI data in a database and serves it through our own OpenAPI 3 REST API.
-Frontend apps call this API, never ESI directly.
+Serves Winter Coalition market and doctrine data through our own OpenAPI 3 REST API. Frontend
+apps call this API and never touch the database.
 
-Two processes share the database models:
+The data comes from `wcmktnewkeep.db`, which [mkts_backend](https://github.com/OrthelT/mkts_backend)
+builds and writes to Turso Cloud. wcapi keeps a local replica of it and serves reads from that
+copy. Two processes share the replica:
 
-- **Worker** (`wcapi-worker`): fetches from ESI on a staggered schedule and writes to the database.
-  It is the only writer. It sends conditional requests, honours ESI rate limits, and stops a job
-  for a cooldown period after repeated 4xx responses.
-- **API** (`wcapi.api.main:app`): reads from the database only. No ESI calls on the request path.
+- **Sync** (`wcapi-sync`): pulls changes from Turso Cloud into the replica every few minutes. It
+  is the only writer. The first run downloads the whole database (about 214 MB).
+- **API** (`wcapi.api.main:app`): reads the replica only. It refuses to start if the replica file
+  doesn't exist yet, so start the sync process first.
 
-Toy scope: region list and market history for The Forge (Tritanium).
+Both open the replica with Turso's `multiprocess_wal` feature, so the API reads while a pull runs.
 
 ## Run locally
 
-Requires [uv](https://docs.astral.sh/uv/).
+Requires [uv](https://docs.astral.sh/uv/) and a Turso Cloud URL and token for the database
+(a read-only token is enough).
 
 ```bash
 uv sync
-cp .env.example .env        # set WCAPI_ESI_CONTACT; the worker won't start without it
-uv run wcapi-worker         # creates wcapi.db, then fetches regions and history
-uv run uvicorn wcapi.api.main:app --reload
+cp .env.example .env        # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
+uv run wcapi-sync           # downloads wcmktnewkeep.db, then pulls every 5 minutes
+uv run uvicorn wcapi.api.main:app --reload   # in another terminal
 ```
 
-Start the worker before the API on a new database; the worker creates the tables.
-
 Interactive docs: http://127.0.0.1:8000/docs. Stub bearer tokens: `token-alice` (has the
-`MARKETS` feature) and `token-bob` (none).
+`MARKETS` and `DOCTRINES` features) and `token-bob` (none).
 
 ```bash
-curl -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/markets/regions
-curl -H "Authorization: Bearer token-alice" \
-  "http://127.0.0.1:8000/api/markets/regions/10000002/history?type_id=34"
+curl -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/freshness
+curl -H "Authorization: Bearer token-alice" "http://127.0.0.1:8000/api/market/stats?category_id=6"
+curl -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/doctrines
 ```
 
 ## Endpoints
 
-| Method and path | Returns |
-|---|---|
-| `GET /api/markets/regions` | Named regions and when they were fetched |
-| `GET /api/markets/regions/{region_id}/history?type_id=` | Daily market history for one item type |
+All are `GET` and need a bearer token. `openapi.json` has the full response shapes.
 
-Responses carry `ETag` and `Cache-Control`; send `If-None-Match` to get a 304. All `/api/markets`
-routes need a bearer token for a user with the `MARKETS` feature.
+| Path | Feature | Returns |
+|---|---|---|
+| `/api/freshness` | any | When upstream last refreshed each table the API serves |
+| `/api/market/stats` | `MARKETS` | Market stats per type. Filters: `category_id`, `group_id`, `type_id` |
+| `/api/market/stats/{type_id}` | `MARKETS` | One type's stats with Jita sell and buy prices |
+| `/api/market/orders/{type_id}?side=sell\|buy` | `MARKETS` | Open orders, best price first |
+| `/api/market/history/{type_id}?days=30` | `MARKETS` | Daily history (1–730 days) ending at the latest loaded day |
+| `/api/market/watchlist` | `MARKETS` | Types the market tracks |
+| `/api/doctrines` | `DOCTRINES` | Doctrines with each fit's target, stock and readiness |
+| `/api/doctrines/{doctrine_id}` | `DOCTRINES` | One doctrine, including each fit's items |
+| `/api/fits/{fit_id}` | `DOCTRINES` | One fit, its items and the doctrines that use it |
+
+Repeat a stats filter to match any of its values (`?category_id=6&category_id=7`); different
+filters must all match.
+
+Response bodies include `updated_at`: when mkts_backend last refreshed the source table. Market
+tables refresh hourly; history refreshes daily.
+
+Responses carry `ETag` and `Cache-Control`; send `If-None-Match` to get a 304.
+
+### Doctrine readiness
+
+These rules match the wcmkts_new app:
+
+- `fits_on_mkt`: complete fits the market stock supports. The scarcest item decides, rounded down
+  to whole fits.
+- `target`: from the `ship_targets` table. A fit without a target has `target: null` and
+  `readiness_pct: null`; the API never invents a default.
+- `readiness_pct`: `fits_on_mkt` as a percent of `target`, capped at 100.
 
 ## Settings
 
@@ -50,11 +75,12 @@ Environment variables with the `WCAPI_` prefix, or a `.env` file. See `src/wcapi
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `WCAPI_DATABASE_URL` | `sqlite+aioturso:///wcapi.db` | Database (Turso via SQLAlchemy async) |
-| `WCAPI_ESI_CONTACT` | none (required by worker) | Contact sent to ESI in the `User-Agent` |
+| `WCAPI_REPLICA_PATH` | `wcmktnewkeep.db` | Local replica file |
+| `WCAPI_DATABASE_URL` | the replica at `WCAPI_REPLICA_PATH` | Database the API reads; set only to override |
+| `WCAPI_TURSO_URL` | none (required by sync) | Turso Cloud database URL |
+| `WCAPI_TURSO_AUTH_TOKEN` | none (required by sync) | Turso Cloud token |
+| `WCAPI_SYNC_INTERVAL_MINUTES` | `5` | Wait after each pull finishes |
 | `WCAPI_CORS_ALLOW_ORIGINS` | `["*"]` | JSON list of browser origins allowed to call the API |
-| `WCAPI_ESI_COMPATIBILITY_DATE` | `2026-08-18` | ESI `X-Compatibility-Date` |
-| `WCAPI_MARKET_REGION_IDS`, `WCAPI_MARKET_TYPE_IDS` | `[10000002]`, `[34]` | What the history job fetches |
 
 ## Development checks
 
@@ -64,12 +90,18 @@ CI runs these; run them before pushing:
 uv run ruff check . && uv run ruff format --check . && uv run pyright && uv run pytest
 ```
 
+Tests don't need the replica or network access: `tests/conftest.py` builds a small database from
+`tests/fixtures/replica_schema.sql` (the upstream table definitions) and `replica_seed.sql`.
+Re-copy the schema file when mkts_backend changes a table the API reads.
+
 `openapi.json` is committed, and a test fails if it differs from the app. After changing routes
 or response models, regenerate it:
 
 ```bash
 uv run python -m wcapi.api.openapi
 ```
+
+The ESI-ingest prototype that preceded this design is at the git tag `prototype-esi`.
 
 ## Deployment
 

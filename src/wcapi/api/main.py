@@ -1,14 +1,25 @@
-"""API entry point: `uv run uvicorn wcapi.api.main:app`. Reads only from the database."""
+"""API entry point: `uv run uvicorn wcapi.api.main:app`. Reads only from the replica."""
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from wcapi.api.routers import doctrines, freshness, market, markets
+from wcapi.api.routers import doctrines, freshness, market
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
+
+
+def check_database_exists(engine: AsyncEngine) -> None:
+    """Refuse to start on a missing SQLite file instead of letting the first query create an
+    empty one: an empty file at the replica path would get in the way of the sync process's
+    first download."""
+    path = engine.url.database
+    if engine.dialect.name == "sqlite" and path and path != ":memory:" and not Path(path).exists():
+        raise RuntimeError(f"database file {path} does not exist; start wcapi-sync first")
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -17,6 +28,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings.database_url)
+        check_database_exists(engine)
         app.state.sessionmaker = make_sessionmaker(engine)
         yield
         await engine.dispose()
@@ -24,7 +36,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(
         title="wcapi",
         version="0.1.0",
-        description="Cached EVE Online ESI data. Never proxies ESI live.",
+        description=(
+            "Winter Coalition market and doctrine data, served from a local replica of the "
+            "market database."
+        ),
         lifespan=lifespan,
     )
     # Bearer tokens travel in a header, not cookies, so credentials stay off.
@@ -38,7 +53,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["ETag"],
         max_age=600,
     )
-    app.include_router(markets.router, prefix="/api")
     app.include_router(freshness.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
     app.include_router(doctrines.router, prefix="/api")

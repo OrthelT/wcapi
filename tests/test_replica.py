@@ -4,13 +4,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 from wcapi.db import replica
-from wcapi.db.models import Base
 from wcapi.db.session import make_engine, make_sessionmaker
-
-
-def test_replica_metadata_is_separate_from_app_metadata():
-    # init_db runs Base.metadata.create_all; it must never include replica tables.
-    assert replica.ReplicaBase.metadata is not Base.metadata
 
 
 async def test_every_mapped_column_exists_in_fixture_schema(replica_url: str):

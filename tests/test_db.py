@@ -17,7 +17,7 @@ async def test_engine_sets_wal_and_busy_timeout(tmp_path: Path):
         await engine.dispose()
 
 
-# Runs in a separate process, like an API worker reading while the ingest worker is connected.
+# Runs in a separate process, like an API worker reading while the sync process is connected.
 _READER = """
 import asyncio, sys
 from sqlalchemy import text

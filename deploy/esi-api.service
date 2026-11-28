@@ -1,6 +1,6 @@
 [Unit]
 Description=wcapi read API (uvicorn)
-After=network-online.target esi-worker.service
+After=network-online.target wcapi-sync.service
 Wants=network-online.target
 
 [Service]

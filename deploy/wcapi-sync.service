@@ -1,5 +1,5 @@
 [Unit]
-Description=wcapi ESI ingest worker
+Description=wcapi replica sync (Turso Cloud -> local wcmktnewkeep.db)
 After=network-online.target
 Wants=network-online.target
 
@@ -9,12 +9,14 @@ User=api
 Group=api
 WorkingDirectory=/opt/esi-api/app
 EnvironmentFile=/etc/esi-api.env
-# One process only: it is the sole database writer and owns the ESI rate-limit budget.
-ExecStart=/opt/esi-api/app/.venv/bin/wcapi-worker
+# Turso Cloud URL and token. Only this unit reads it, so the API never sees the token.
+EnvironmentFile=/etc/wcapi-sync.env
+# One process only: it is the sole writer of the replica.
+ExecStart=/opt/esi-api/app/.venv/bin/wcapi-sync
 Restart=on-failure
-# Long delay so a crash loop can't burn the ESI error limit.
-RestartSec=60
+RestartSec=30
 
+# Hardening. The replica and its sync metadata files live in the data directory.
 ProtectSystem=strict
 ReadWritePaths=/opt/esi-api/data
 ProtectHome=true

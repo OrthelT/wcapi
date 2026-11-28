@@ -111,7 +111,7 @@ async def get_orders(
     return cached(request, response, body) or body
 
 
-@router.get("/history/{type_id}", response_model=schemas.ReplicaHistory, responses=NOT_MODIFIED)
+@router.get("/history/{type_id}", response_model=schemas.MarketHistory, responses=NOT_MODIFIED)
 async def get_history(
     type_id: int,
     request: Request,
@@ -136,11 +136,11 @@ async def get_history(
                 .order_by(history.date)
             )
         )
-    body = schemas.ReplicaHistory(
+    body = schemas.MarketHistory(
         type_id=type_id,
         updated_at=await updated_at(session, "market_history"),
         history=[
-            schemas.ReplicaHistoryDay(
+            schemas.HistoryDay(
                 date=r.date.date(),
                 average=r.average,
                 volume=r.volume,

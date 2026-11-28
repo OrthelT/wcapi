@@ -9,15 +9,14 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import ConnectionPoolEntry
 
 from wcapi.config import get_settings
-from wcapi.db.models import Base
 
-# How long a connection waits on a locked database before failing. The worker is the only
-# writer, but its write can briefly overlap a WAL checkpoint or another worker job.
+# How long a connection waits on a locked database before failing. The sync process is the
+# only writer, but a pull can briefly lock the database.
 BUSY_TIMEOUT_MS = 5000
 
 
 def _set_sqlite_pragmas(dbapi_conn: DBAPIConnection, _record: ConnectionPoolEntry) -> None:
-    # WAL lets API readers run while the worker writes. journal_mode persists in the file;
+    # WAL lets API readers run while the sync process writes. journal_mode persists in the file;
     # busy_timeout is per connection, so both are set on every new connection.
     cur = dbapi_conn.cursor()
     try:
@@ -28,7 +27,7 @@ def _set_sqlite_pragmas(dbapi_conn: DBAPIConnection, _record: ConnectionPoolEntr
 
 
 # Turso locks the database file to one process unless this experimental feature is on. The
-# worker and each API worker are separate processes, so it is required. Turso ignores unknown
+# sync process and each API worker are separate processes, so it is required. Turso ignores unknown
 # feature names without an error; tests/test_db.py checks that a second process can connect.
 TURSO_FEATURES = "multiprocess_wal"
 
@@ -44,8 +43,3 @@ def make_engine(url: str | None = None) -> AsyncEngine:
 
 def make_sessionmaker(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(engine, expire_on_commit=False)
-
-
-async def init_db(engine: AsyncEngine) -> None:
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
