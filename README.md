@@ -21,19 +21,42 @@ Requires [uv](https://docs.astral.sh/uv/) and a Turso Cloud URL and token for th
 
 ```bash
 uv sync
-cp .env.example .env        # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
+cp .env.example .env        # set WCAPI_TURSO_URL, WCAPI_TURSO_AUTH_TOKEN and WCAPI_API_TOKENS
 uv run wcapi-sync           # downloads wcmktnewkeep.db, then pulls every 5 minutes
 uv run uvicorn wcapi.api.main:app --reload   # in another terminal
 ```
 
-Interactive docs: http://127.0.0.1:8000/docs. Stub bearer tokens: `token-alice` (has the
-`MARKETS` and `DOCTRINES` features) and `token-bob` (none).
+Interactive docs: http://127.0.0.1:8000/docs. Every route needs a bearer token from
+`WCAPI_API_TOKENS` (see [API tokens](#api-tokens)).
 
 ```bash
-curl -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/freshness
-curl -H "Authorization: Bearer token-alice" "http://127.0.0.1:8000/api/market/stats?category_id=6"
-curl -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/doctrines
+AUTH="Authorization: Bearer <your token>"
+curl -H "$AUTH" http://127.0.0.1:8000/api/freshness
+curl -H "$AUTH" "http://127.0.0.1:8000/api/market/stats?category_id=6"
+curl -H "$AUTH" http://127.0.0.1:8000/api/doctrines
 ```
+
+## API tokens
+
+`WCAPI_API_TOKENS` is a JSON object that maps the SHA-256 hex digest of each token to its user:
+
+```
+WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["MARKETS","DOCTRINES"]}}
+```
+
+The setting holds digests, not tokens, so a leaked settings file exposes no usable token. The
+API rejects a key that is not a 64-character lowercase hex digest. With the setting empty or
+unset, every request gets 401.
+
+To issue a token:
+
+```bash
+uv run python -c 'import secrets, hashlib; t = secrets.token_urlsafe(32); print("token: ", t); print("digest:", hashlib.sha256(t.encode()).hexdigest())'
+```
+
+Give the token to the caller and add the digest to `WCAPI_API_TOKENS` with a `username` and the
+`features` the caller needs (`MARKETS`, `DOCTRINES`, or none for `/api/freshness` only). To
+revoke a token, delete its entry. Restart the API after either change.
 
 ## Endpoints
 
