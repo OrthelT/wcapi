@@ -1,5 +1,6 @@
 """API entry point: `uv run uvicorn wcapi.api.main:app`. Reads only from the replica."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -11,6 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from wcapi.api.routers import doctrines, freshness, market
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
+
+log = logging.getLogger("wcapi.api")
 
 
 def check_database_exists(engine: AsyncEngine) -> None:
@@ -30,6 +33,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = make_engine(settings.database_url)
         check_database_exists(engine)
         app.state.sessionmaker = make_sessionmaker(engine)
+        if not settings.api_tokens:
+            log.warning("WCAPI_API_TOKENS is empty: every request will get 401")
         yield
         await engine.dispose()
 
@@ -53,6 +58,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["ETag"],
         max_age=600,
     )
+    app.state.api_tokens = settings.api_tokens
     app.include_router(freshness.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
     app.include_router(doctrines.router, prefix="/api")

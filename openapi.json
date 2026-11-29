@@ -1105,7 +1105,7 @@
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "description": "Toy tokens: `token-alice` (MARKETS, DOCTRINES), `token-bob` (none)",
+        "description": "API token issued by the wcapi operator",
         "scheme": "bearer",
         "type": "http"
       }

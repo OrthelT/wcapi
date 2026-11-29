@@ -72,10 +72,11 @@ into another user's home and the services can't start.
 sudo install -m 600 -o root -g root /opt/esi-api/app/deploy/esi-api.env.example /etc/esi-api.env
 sudo install -m 600 -o root -g root /opt/esi-api/app/deploy/wcapi-sync.env.example /etc/wcapi-sync.env
 sudo nano /etc/wcapi-sync.env   # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
+sudo nano /etc/esi-api.env      # set WCAPI_API_TOKENS (see "API tokens" below)
 ```
 
-Type the token into the editor rather than passing it on a command line, where it would land in
-shell history.
+Type the Turso token into the editor rather than passing it on a command line, where it would
+land in shell history.
 
 ### 6. Sync first, then the API
 
@@ -88,7 +89,7 @@ journalctl -u wcapi-sync -f   # wait for "pull ok", then Ctrl-C
 sudo ls -l /opt/esi-api/data  # wcmktnewkeep.db (about 214 MB) and its sync files
 
 sudo systemctl enable --now esi-api
-curl -s -H "Authorization: Bearer token-alice" http://127.0.0.1:8000/api/freshness
+curl -s -H "Authorization: Bearer <your token>" http://127.0.0.1:8000/api/freshness
 ```
 
 ### 7. Caddy (TLS and reverse proxy)
@@ -114,7 +115,7 @@ journalctl -u caddy --since "5 min ago" | grep -i certificate
 
 ```bash
 URL=https://api.wintercomarkets.space/api/market/watchlist
-AUTH="Authorization: Bearer token-alice"
+AUTH="Authorization: Bearer <your token>"
 curl -si --compressed -H "$AUTH" "$URL" | grep -iE '^(HTTP|etag|cache-control|content-encoding)'
 
 # Conditional request through Caddy should return 304:
@@ -125,6 +126,33 @@ curl -si --compressed -H "$AUTH" -H "If-None-Match: $ETAG" "$URL" | head -1
 Caddy's `encode` adds `-zstd` or `-gzip` to the ETag on compressed responses and removes the
 suffix from incoming `If-None-Match`, so the app's comparison still matches. Checked on
 2026-11-25: the second request returns 304.
+
+## API tokens
+
+`/etc/esi-api.env` sets `WCAPI_API_TOKENS`: one JSON object on one line that maps the SHA-256 hex
+digest of each bearer token to its user. The file never holds a token itself.
+
+```
+WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["MARKETS","DOCTRINES"]},"<digest>":{"username":"bob-dashboard","features":["MARKETS"]}}
+```
+
+Issue a token on your workstation, from the repo:
+
+```bash
+uv run python -c 'import secrets, hashlib; t = secrets.token_urlsafe(32); print("token: ", t); print("digest:", hashlib.sha256(t.encode()).hexdigest())'
+```
+
+Send the token to the caller. Add the digest to `WCAPI_API_TOKENS` with a `username` that names
+the caller and the `features` they need (`MARKETS`, `DOCTRINES`, or none for `/api/freshness`
+only). To revoke a token, delete its entry. Then:
+
+```bash
+sudo systemctl restart esi-api
+journalctl -u esi-api --since "1 min ago" --no-pager | tail
+```
+
+The API refuses to start if a key is not a 64-character lowercase hex digest, and logs a warning
+at startup if `WCAPI_API_TOKENS` is empty.
 
 ## Updating
 

@@ -1,3 +1,4 @@
+import hashlib
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -7,7 +8,7 @@ import turso
 from fastapi.testclient import TestClient
 
 from wcapi.api.main import create_app
-from wcapi.config import Settings
+from wcapi.config import ApiUser, Settings
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -45,11 +46,26 @@ def replica_url(tmp_path: Path) -> str:
     return f"sqlite+aioturso:///{path}"
 
 
-ALICE = {"Authorization": "Bearer token-alice"}  # MARKETS, DOCTRINES
-BOB = {"Authorization": "Bearer token-bob"}  # no features
+ALICE_TOKEN = "test-token-alice"
+BOB_TOKEN = "test-token-bob"
+ALICE = {"Authorization": f"Bearer {ALICE_TOKEN}"}  # MARKETS, DOCTRINES
+BOB = {"Authorization": f"Bearer {BOB_TOKEN}"}  # no features
+
+
+def sha256_hex(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+# Settings.api_tokens is keyed by the token's SHA-256 digest, never the token.
+API_TOKENS = {
+    sha256_hex(ALICE_TOKEN): ApiUser(
+        username="alice", features=frozenset({"MARKETS", "DOCTRINES"})
+    ),
+    sha256_hex(BOB_TOKEN): ApiUser(username="bob"),
+}
 
 
 @pytest.fixture
 def replica_client(replica_url: str) -> Iterator[TestClient]:
-    with TestClient(create_app(Settings(database_url=replica_url))) as c:
+    with TestClient(create_app(Settings(database_url=replica_url, api_tokens=API_TOKENS))) as c:
         yield c

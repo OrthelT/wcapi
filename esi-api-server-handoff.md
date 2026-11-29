@@ -71,5 +71,5 @@ Unit files, the Caddyfile and an env template are in `deploy/`. Step-by-step com
 - **The sync process runs as its own systemd service, not inside the API's `lifespan`.** With multiple workers, in-process schedulers run once per worker.
 - SQLite/Turso local: enable WAL and a `busy_timeout`. The sync process is the only writer; API workers only read.
 - Turso locks the database file to one process by default. The sync process and `make_engine` both turn on Turso's experimental `multiprocess_wal` feature so the API workers can read while a pull runs. The replica can be rebuilt from Turso Cloud, which limits the risk of using an experimental feature.
-- Identity will use EVE SSO, with roles in a DB table mapping character IDs to roles.
+- Auth is bearer tokens configured in `WCAPI_API_TOKENS` (`/etc/esi-api.env`), stored as SHA-256 digests with a username and feature list each. Identity will later use EVE SSO, with roles in a DB table mapping character IDs to roles.
 - CORS must be configured explicitly. Public read-only data can use `allow_origins=["*"]` without credentials. Authenticated routes need an explicit list of allowed origins.
