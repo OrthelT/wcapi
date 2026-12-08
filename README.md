@@ -21,13 +21,14 @@ Requires [uv](https://docs.astral.sh/uv/) and a Turso Cloud URL and token for th
 
 ```bash
 uv sync
-cp .env.example .env        # set WCAPI_TURSO_URL, WCAPI_TURSO_AUTH_TOKEN and WCAPI_API_TOKENS
+cp .env.example .env        # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
+uv run wcapi-token --env-file .env add dev MARKETS DOCTRINES   # prints your token
 uv run wcapi-sync           # downloads wcmktnewkeep.db, then pulls every 5 minutes
 uv run uvicorn wcapi.api.main:app --reload   # in another terminal
 ```
 
-Interactive docs: http://127.0.0.1:8000/docs. Every route needs a bearer token from
-`WCAPI_API_TOKENS` (see [API tokens](#api-tokens)).
+Interactive docs: http://127.0.0.1:8000/docs. Every route needs a bearer token (see
+[API tokens](#api-tokens)).
 
 ```bash
 AUTH="Authorization: Bearer <your token>"
@@ -38,25 +39,92 @@ curl -H "$AUTH" http://127.0.0.1:8000/api/doctrines
 
 ## API tokens
 
-`WCAPI_API_TOKENS` is a JSON object that maps the SHA-256 hex digest of each token to its user:
+Every API route needs a bearer token. Use the `wcapi-token` command to issue, revoke and list
+tokens. It edits the `WCAPI_API_TOKENS` line of the API's settings file, and you restart the
+API afterwards.
 
-```
-WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["MARKETS","DOCTRINES"]}}
-```
+### Issue a token for someone (production)
 
-The setting holds digests, not tokens, so a leaked settings file exposes no usable token. The
-API rejects a key that is not a 64-character lowercase hex digest. With the setting empty or
-unset, every request gets 401.
-
-To issue a token:
+Run these on the **API server**, not your workstation. The production settings file
+`/etc/esi-api.env` is on the server and only root can read it, so every command needs `sudo`.
 
 ```bash
-uv run python -c 'import secrets, hashlib; t = secrets.token_urlsafe(32); print("token: ", t); print("digest:", hashlib.sha256(t.encode()).hexdigest())'
+ssh orthel@2.28.108.214
+sudo /opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES
+sudo systemctl restart esi-api
 ```
 
-Give the token to the caller and add the digest to `WCAPI_API_TOKENS` with a `username` and the
-`features` the caller needs (`MARKETS`, `DOCTRINES`, or none for `/api/freshness` only). To
-revoke a token, delete its entry. Restart the API after either change.
+`add` takes a username that names the person or app, then the features the token may use:
+
+| Feature | Routes it unlocks |
+|---|---|
+| `MARKETS` | `/api/market/*` |
+| `DOCTRINES` | `/api/doctrines*`, `/api/fits/*` |
+| none | `/api/freshness` only (every token can call it) |
+
+The command prints the token once:
+
+```
+Added 'alice-frontend' with features: DOCTRINES MARKETS
+Token: 3q2-Xv...
+Send the token to the user now. It is not stored and can't be shown again.
+Now restart the API: sudo systemctl restart esi-api
+```
+
+Copy the token and send it to the person privately. The server keeps only its SHA-256 digest,
+so if the token is lost, revoke it and issue a new one. Each username can hold one token.
+
+Check that the new token works, from anywhere:
+
+```bash
+curl -H "Authorization: Bearer <token>" https://api.wintercomarkets.space/api/freshness
+```
+
+### Other commands (production)
+
+```bash
+sudo /opt/esi-api/app/.venv/bin/wcapi-token list                    # who has a token, and their features
+sudo /opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend   # delete a token
+sudo systemctl restart esi-api                                      # after add or revoke
+```
+
+To change someone's features, revoke their token and add a new one.
+
+### Local development
+
+On your workstation, point the command at the repo's `.env` with `--env-file`, then restart
+uvicorn:
+
+```bash
+uv run wcapi-token --env-file .env add dev MARKETS DOCTRINES
+```
+
+Without `--env-file` the command edits `/etc/esi-api.env`, which exists only on the server.
+
+### Common errors
+
+| Message | Cause and fix |
+|---|---|
+| `Can't read /etc/esi-api.env. Run with sudo.` | You left out `sudo`. |
+| `/etc/esi-api.env does not exist.` | You ran it on your workstation. SSH to the server, or pass `--env-file .env`. |
+| `'alice-frontend' already has a token.` | Revoke the old token first. |
+| `The key for '<caller>' ... is not a SHA-256 digest` | The file still has the `<digest>` placeholder from the example. Remove that entry with `sudoedit /etc/esi-api.env`. |
+| `curl` returns 401 | The API hasn't been restarted, or the token was mistyped. |
+| `curl` returns 403 | The token lacks the feature that route needs. |
+
+### How tokens are stored
+
+`WCAPI_API_TOKENS` is one JSON object on one line that maps the SHA-256 hex digest of each
+token to its user:
+
+```
+WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["DOCTRINES","MARKETS"]}}
+```
+
+The file holds digests, not tokens, so a leaked settings file exposes no usable token. The API
+refuses to start if a key is not a 64-character lowercase hex digest. With the setting empty
+or unset, every request gets 401. `wcapi-token` writes this line for you; you don't need to
+edit it by hand.
 
 ## Endpoints
 

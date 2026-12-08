@@ -72,11 +72,12 @@ into another user's home and the services can't start.
 sudo install -m 600 -o root -g root /opt/esi-api/app/deploy/esi-api.env.example /etc/esi-api.env
 sudo install -m 600 -o root -g root /opt/esi-api/app/deploy/wcapi-sync.env.example /etc/wcapi-sync.env
 sudo nano /etc/wcapi-sync.env   # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
-sudo nano /etc/esi-api.env      # set WCAPI_API_TOKENS (see "API tokens" below)
 ```
 
 Type the Turso token into the editor rather than passing it on a command line, where it would
 land in shell history.
+
+Issue API tokens with `wcapi-token` (see "API tokens" below) once the services run.
 
 ### 6. Sync first, then the API
 
@@ -129,30 +130,15 @@ suffix from incoming `If-None-Match`, so the app's comparison still matches. Che
 
 ## API tokens
 
-`/etc/esi-api.env` sets `WCAPI_API_TOKENS`: one JSON object on one line that maps the SHA-256 hex
-digest of each bearer token to its user. The file never holds a token itself.
-
-```
-WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["MARKETS","DOCTRINES"]},"<digest>":{"username":"bob-dashboard","features":["MARKETS"]}}
-```
-
-Issue a token on your workstation, from the repo:
+Issue, revoke and list tokens with `wcapi-token` on this server. The full instructions are in
+the repo's top-level `README.md`, section "API tokens". In short:
 
 ```bash
-uv run python -c 'import secrets, hashlib; t = secrets.token_urlsafe(32); print("token: ", t); print("digest:", hashlib.sha256(t.encode()).hexdigest())'
+sudo /opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES   # prints the token once
+sudo /opt/esi-api/app/.venv/bin/wcapi-token list
+sudo /opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend
+sudo systemctl restart esi-api   # after add or revoke
 ```
-
-Send the token to the caller. Add the digest to `WCAPI_API_TOKENS` with a `username` that names
-the caller and the `features` they need (`MARKETS`, `DOCTRINES`, or none for `/api/freshness`
-only). To revoke a token, delete its entry. Then:
-
-```bash
-sudo systemctl restart esi-api
-journalctl -u esi-api --since "1 min ago" --no-pager | tail
-```
-
-The API refuses to start if a key is not a 64-character lowercase hex digest, and logs a warning
-at startup if `WCAPI_API_TOKENS` is empty.
 
 ## Updating
 
