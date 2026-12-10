@@ -1,4 +1,5 @@
 import hashlib
+import os
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
@@ -37,6 +38,15 @@ def build_replica(path: Path) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ignore a developer's .env and WCAPI_* variables: tests see only the settings they pass."""
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for name in list(os.environ):
+        if name.startswith("WCAPI_"):
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture

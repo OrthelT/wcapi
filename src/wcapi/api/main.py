@@ -66,6 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Content-Type",
             "Accept",
             "Mcp-Session-Id",
+            "Mcp-Protocol-Version",
+            "Last-Event-ID",
         ],
         expose_headers=["ETag", "Mcp-Session-Id"],
         max_age=600,

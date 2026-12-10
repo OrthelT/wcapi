@@ -10,11 +10,15 @@ from wcapi.api import schemas
 from wcapi.api.freshness import updated_at
 from wcapi.api.routers import doctrines as doctrine_queries
 from wcapi.db import replica
-from wcapi.mcp.auth import open_session, require_feature
-
-
-def _clamp(value: int, low: int, high: int) -> int:
-    return max(low, min(value, high))
+from wcapi.mcp.auth import open_session
+from wcapi.mcp.tools._common import (
+    clamp,
+    gated_tool,
+    iso,
+    jita_prices,
+    markup_pct,
+    match_by_name,
+)
 
 
 async def _resolve_fit_id(session: AsyncSession, fit_id: int | None, fit_name: str | None) -> int:
@@ -22,34 +26,36 @@ async def _resolve_fit_id(session: AsyncSession, fit_id: int | None, fit_name: s
         return fit_id
     if not fit_name:
         raise ValueError("Provide either fit_id or fit_name")
-    all_members = await doctrine_queries._memberships(session)
-    all_facts = await doctrine_queries._fit_facts(session, {m.fit_id for m in all_members})
-    seen: dict[int, str] = {}
-    for m in all_members:
-        seen.setdefault(m.fit_id, all_facts[m.fit_id].fit_name or m.fit_name)
+    # A fit's name comes from ship_targets, falling back to doctrine_fits (as in _fit_status).
+    target_names = dict(
+        (await session.execute(select(replica.ShipTarget.fit_id, replica.ShipTarget.fit_name)))
+        .tuples()
+        .all()
+    )
+    names: dict[int, str] = {}
+    for m in await doctrine_queries._memberships(session):
+        names.setdefault(m.fit_id, target_names.get(m.fit_id) or m.fit_name)
+    return match_by_name(names, fit_name, "Fit")
 
-    needle = fit_name.strip().lower()
-    exact = [f_id for f_id, f_name in seen.items() if f_name.lower() == needle]
-    if len(exact) == 1:
-        return exact[0]
-    partial = [(f_id, f_name) for f_id, f_name in seen.items() if needle in f_name.lower()]
-    if not partial:
-        raise ValueError(f"Fit matching {fit_name!r} not found")
-    if len(partial) > 1:
-        choices = ", ".join(f"{f_name} (id={f_id})" for f_id, f_name in partial[:10])
-        raise ValueError(f"Multiple fits match {fit_name!r}: {choices}")
-    return partial[0][0]
+
+def _flag_matches(member_flag: str | None, wanted: str) -> bool:
+    """A fit flagged "both" serves every market, as in wcmkts_new."""
+    if not member_flag:
+        return False
+    flag = member_flag.lower()
+    return flag == wanted or flag == "both"
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool()
+    tool = gated_tool(mcp, "DOCTRINES")
+
+    @tool
     async def list_doctrines(only_below_target: bool = False) -> dict[str, Any]:
         """List Winter Coalition doctrines with each fit's market stock and readiness.
 
         Set `only_below_target=True` to include only fits with a known target where
         `fits_on_mkt < target`.
         """
-        require_feature("DOCTRINES")
         async with open_session() as session:
             members = await doctrine_queries._memberships(session)
             grouped = doctrine_queries._by_doctrine(members)
@@ -90,7 +96,7 @@ def register(mcp: FastMCP) -> None:
             )
             return body.model_dump(mode="json")
 
-    @mcp.tool()
+    @tool
     async def get_doctrine(
         doctrine_id: int | None = None,
         name: str | None = None,
@@ -99,33 +105,18 @@ def register(mcp: FastMCP) -> None:
 
         Pass either `doctrine_id` or `name` (case-insensitive exact or substring match).
         """
-        require_feature("DOCTRINES")
         if doctrine_id is None and not name:
             raise ValueError("Provide either doctrine_id or name")
 
         async with open_session() as session:
             if doctrine_id is None:
                 assert name is not None
-                all_members = await doctrine_queries._memberships(session)
-                grouped = doctrine_queries._by_doctrine(all_members)
-                needle = name.strip().lower()
-                exact = [d_id for d_id, (d_name, _) in grouped.items() if d_name.lower() == needle]
-                if len(exact) == 1:
-                    doctrine_id = exact[0]
-                else:
-                    partial = [
-                        (d_id, d_name)
-                        for d_id, (d_name, _) in grouped.items()
-                        if needle in d_name.lower()
-                    ]
-                    if not partial:
-                        raise ValueError(f"Doctrine matching {name!r} not found")
-                    if len(partial) > 1:
-                        choices = ", ".join(
-                            f"{d_name} (id={d_id})" for d_id, d_name in partial[:10]
-                        )
-                        raise ValueError(f"Multiple doctrines match {name!r}: {choices}")
-                    doctrine_id = partial[0][0]
+                grouped = doctrine_queries._by_doctrine(
+                    await doctrine_queries._memberships(session)
+                )
+                doctrine_id = match_by_name(
+                    {d_id: d_name for d_id, (d_name, _) in grouped.items()}, name, "Doctrine"
+                )
 
             members = await doctrine_queries._memberships(session, doctrine_id=doctrine_id)
             if not members:
@@ -151,7 +142,7 @@ def register(mcp: FastMCP) -> None:
             )
             return body.model_dump(mode="json")
 
-    @mcp.tool()
+    @tool
     async def get_fit(
         fit_id: int | None = None,
         fit_name: str | None = None,
@@ -160,7 +151,6 @@ def register(mcp: FastMCP) -> None:
 
         Pass either `fit_id` or `fit_name` (case-insensitive exact or substring match).
         """
-        require_feature("DOCTRINES")
         async with open_session() as session:
             resolved_fit_id = await _resolve_fit_id(session, fit_id, fit_name)
             members = await doctrine_queries._memberships(session, fit_id=resolved_fit_id)
@@ -183,7 +173,7 @@ def register(mcp: FastMCP) -> None:
             )
             return body.model_dump(mode="json")
 
-    @mcp.tool()
+    @tool
     async def get_doctrine_gaps(
         max_readiness_pct: int = 80,
         doctrine_id: int | None = None,
@@ -195,16 +185,14 @@ def register(mcp: FastMCP) -> None:
         lowest readiness first, along with the items limiting each fit and how many units are
         needed to reach target.
         """
-        require_feature("DOCTRINES")
-        clamped_pct = _clamp(max_readiness_pct, 0, 100)
-        clamped_limit = _clamp(limit, 1, 100)
+        clamped_pct = clamp(max_readiness_pct, 0, 100)
+        clamped_limit = clamp(limit, 1, 100)
 
         async with open_session() as session:
             members = await doctrine_queries._memberships(session, doctrine_id=doctrine_id)
             if not members:
-                ts = await updated_at(session, "doctrines")
                 return {
-                    "updated_at": ts.isoformat() if ts else None,
+                    "updated_at": iso(await updated_at(session, "doctrines")),
                     "max_readiness_pct": clamped_pct,
                     "total_gaps": 0,
                     "returned": 0,
@@ -264,16 +252,15 @@ def register(mcp: FastMCP) -> None:
                 )
 
             gaps.sort(key=lambda g: (g["readiness_pct"], -g["shortfall_fits"], g["fit_id"]))
-            ts = await updated_at(session, "doctrines")
             return {
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": iso(await updated_at(session, "doctrines")),
                 "max_readiness_pct": clamped_pct,
                 "total_gaps": len(gaps),
                 "returned": min(len(gaps), clamped_limit),
                 "fits": gaps[:clamped_limit],
             }
 
-    @mcp.tool()
+    @tool
     async def get_doctrine_item_demand(
         max_readiness_pct: int = 80,
         doctrine_id: int | None = None,
@@ -282,26 +269,26 @@ def register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Aggregate bottleneck item demand across all understocked doctrine fits.
 
-        Deduplicates shared modules, hulls, and charges by `type_id` and sums the units needed
-        across fits whose readiness is `<= max_readiness_pct`, ranked by most fits bottlenecked
-        then highest estimated ISK value.
+        Considers fits whose readiness is `<= max_readiness_pct`. Shared modules, hulls, and
+        charges are deduplicated by `type_id`. As in the wcmkts_new dashboard, `units_needed`
+        is the largest shortfall of any one fit (`(target - item fits_on_mkt) * fit_qty`), not
+        the sum: every fit draws on the same market stock. `market_flag` keeps fits flagged
+        with that market or "both". Ranked by most fits bottlenecked, then highest estimated
+        ISK value.
         """
-        require_feature("DOCTRINES")
-        clamped_pct = _clamp(max_readiness_pct, 0, 100)
-        clamped_limit = _clamp(limit, 1, 100)
+        clamped_pct = clamp(max_readiness_pct, 0, 100)
+        clamped_limit = clamp(limit, 1, 100)
 
         async with open_session() as session:
             members = await doctrine_queries._memberships(session, doctrine_id=doctrine_id)
             if market_flag is not None:
-                flag_lower = market_flag.strip().lower()
-                members = [
-                    m for m in members if m.market_flag and m.market_flag.lower() == flag_lower
-                ]
+                wanted = market_flag.strip().lower()
+                members = [m for m in members if _flag_matches(m.market_flag, wanted)]
 
-            ts = await updated_at(session, "doctrines")
+            ts = iso(await updated_at(session, "doctrines"))
             if not members:
                 return {
-                    "updated_at": ts.isoformat() if ts else None,
+                    "updated_at": ts,
                     "max_readiness_pct": clamped_pct,
                     "total_items": 0,
                     "returned": 0,
@@ -341,11 +328,11 @@ def register(mcp: FastMCP) -> None:
                             "total_stock": item.total_stock,
                             "price": item.price,
                             "days": item.days,
-                            "total_units_needed": 0,
+                            "units_needed": 0,
                             "fits_bottlenecked": [],
                         },
                     )
-                    entry["total_units_needed"] += needed
+                    entry["units_needed"] = max(entry["units_needed"], needed)
                     entry["fits_bottlenecked"].append(
                         {
                             "fit_id": f_id,
@@ -357,19 +344,12 @@ def register(mcp: FastMCP) -> None:
                         }
                     )
 
-            jita_by_id: dict[int, replica.JitaPrice] = {}
-            if demand:
-                for j in await session.scalars(
-                    select(replica.JitaPrice).where(replica.JitaPrice.type_id.in_(demand))
-                ):
-                    jita_by_id[j.type_id] = j
+            jita_by_id = await jita_prices(session, demand.keys())
 
             ranked: list[dict[str, Any]] = []
             for tid, entry in demand.items():
                 price: float | None = entry["price"]
-                est_isk = (
-                    round(entry["total_units_needed"] * price, 2) if price is not None else None
-                )
+                est_isk = round(entry["units_needed"] * price, 2) if price is not None else None
                 jita = jita_by_id.get(tid)
                 entry["fits_bottlenecked_count"] = len(entry["fits_bottlenecked"])
                 entry["estimated_isk_value"] = est_isk
@@ -384,14 +364,14 @@ def register(mcp: FastMCP) -> None:
                 )
             )
             return {
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": ts,
                 "max_readiness_pct": clamped_pct,
                 "total_items": len(ranked),
                 "returned": min(len(ranked), clamped_limit),
                 "items": ranked[:clamped_limit],
             }
 
-    @mcp.tool()
+    @tool
     async def get_item_doctrine_usage(
         type_id: int | None = None,
         type_name: str | None = None,
@@ -401,7 +381,6 @@ def register(mcp: FastMCP) -> None:
         Pass either `type_id` or exact `type_name` (case-insensitive). Reports whether the item
         is currently a bottleneck for each referencing fit.
         """
-        require_feature("DOCTRINES")
         if type_id is None and not type_name:
             raise ValueError("Provide either type_id or type_name")
 
@@ -417,10 +396,10 @@ def register(mcp: FastMCP) -> None:
                     .order_by(di.fit_id, di.id)
                 )
             rows = list(await session.scalars(q))
-            ts = await updated_at(session, "doctrines")
+            ts = iso(await updated_at(session, "doctrines"))
             if not rows:
                 return {
-                    "updated_at": ts.isoformat() if ts else None,
+                    "updated_at": ts,
                     "type_id": type_id,
                     "type_name": type_name,
                     "fit_count": 0,
@@ -432,8 +411,14 @@ def register(mcp: FastMCP) -> None:
             resolved_type_name = rows[0].type_name
             fit_ids = {r.fit_id for r in rows}
 
-            all_members = await doctrine_queries._memberships(session)
-            relevant_members = [m for m in all_members if m.fit_id in fit_ids]
+            df = replica.DoctrineFit
+            relevant_members = list(
+                await session.scalars(
+                    select(df)
+                    .where(df.fit_id.in_(fit_ids))
+                    .order_by(df.doctrine_id, df.fit_id, df.id)
+                )
+            )
             grouped = doctrine_queries._by_doctrine(relevant_members)
             facts = await doctrine_queries._fit_facts(session, fit_ids)
 
@@ -470,7 +455,7 @@ def register(mcp: FastMCP) -> None:
                 )
 
             return {
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": ts,
                 "type_id": resolved_type_id,
                 "type_name": resolved_type_name,
                 "total_stock": rows[0].total_stock,
@@ -480,7 +465,7 @@ def register(mcp: FastMCP) -> None:
                 "fits": usages,
             }
 
-    @mcp.tool()
+    @tool
     async def get_fit_cost(
         fit_id: int | None = None,
         fit_name: str | None = None,
@@ -488,8 +473,8 @@ def register(mcp: FastMCP) -> None:
         """Calculate the total ISK cost of one doctrine fit (hull + fittings), local vs. Jita.
 
         Pass either `fit_id` or `fit_name` (case-insensitive exact or substring match).
+        `jita_sell_markup_pct` compares only items priced both locally and in Jita.
         """
-        require_feature("DOCTRINES")
         async with open_session() as session:
             resolved_fit_id = await _resolve_fit_id(session, fit_id, fit_name)
             members = await doctrine_queries._memberships(session, fit_id=resolved_fit_id)
@@ -499,18 +484,14 @@ def register(mcp: FastMCP) -> None:
             fit_items = (await doctrine_queries._items(session, [resolved_fit_id]))[resolved_fit_id]
             status = doctrine_queries._fit_status(members[0], facts[resolved_fit_id])
 
-            type_ids = {item.type_id for item in fit_items}
-            jita_by_id: dict[int, replica.JitaPrice] = {}
-            if type_ids:
-                for j in await session.scalars(
-                    select(replica.JitaPrice).where(replica.JitaPrice.type_id.in_(type_ids))
-                ):
-                    jita_by_id[j.type_id] = j
+            jita_by_id = await jita_prices(session, {item.type_id for item in fit_items})
 
             hull_local = 0.0
             fittings_local = 0.0
             total_jita_sell = 0.0
             total_jita_buy = 0.0
+            matched_local = 0.0
+            matched_jita_sell = 0.0
             missing_local = 0
             missing_jita = 0
             out_of_stock = 0
@@ -544,6 +525,9 @@ def register(mcp: FastMCP) -> None:
                     total_jita_sell += jita_sell_line
                 if jita_buy_line is not None:
                     total_jita_buy += jita_buy_line
+                if local_line is not None and jita_sell_line is not None:
+                    matched_local += local_line
+                    matched_jita_sell += jita_sell_line
                 if item.total_stock < item.fit_qty:
                     out_of_stock += 1
 
@@ -564,23 +548,17 @@ def register(mcp: FastMCP) -> None:
             total_local = round(hull_local + fittings_local, 2)
             total_jita_sell = round(total_jita_sell, 2)
             total_jita_buy = round(total_jita_buy, 2)
-            markup = (
-                round((total_local - total_jita_sell) / total_jita_sell * 100, 2)
-                if total_jita_sell > 0 and total_local > 0
-                else None
-            )
             breakdown.sort(key=lambda b: (-(b["local_line_total"] or 0.0), b["type_id"]))
-            ts = await updated_at(session, "doctrines")
             return {
                 **status,
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": iso(await updated_at(session, "doctrines")),
                 "cost": {
                     "hull_local_isk": round(hull_local, 2),
                     "fittings_local_isk": round(fittings_local, 2),
                     "total_local_isk": total_local,
                     "total_jita_sell_isk": total_jita_sell,
                     "total_jita_buy_isk": total_jita_buy,
-                    "jita_sell_markup_pct": markup,
+                    "jita_sell_markup_pct": markup_pct(matched_local, matched_jita_sell),
                     "items_missing_local_price": missing_local,
                     "items_missing_jita_price": missing_jita,
                     "items_out_of_stock": out_of_stock,

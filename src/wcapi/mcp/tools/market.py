@@ -1,17 +1,18 @@
 """Market MCP tools (require the `MARKETS` feature)."""
 
 import datetime as dt
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 from mcp.server.fastmcp import FastMCP
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import asc, desc, func, select
 
 from wcapi.api import schemas
 from wcapi.api.caching import utc, utc_or_none
 from wcapi.api.freshness import updated_at
 from wcapi.db import replica
-from wcapi.mcp.auth import open_session, require_feature
+from wcapi.mcp.auth import open_session
+from wcapi.mcp.tools._common import clamp, contains_ci, gated_tool, iso, jita_prices, markup_pct
 
 SortField = Literal[
     "type_name",
@@ -31,6 +32,12 @@ class PriceItemRequest(BaseModel):
     type_name: str | None = Field(default=None, description="Exact EVE item name.")
     quantity: int = Field(default=1, ge=1, description="Quantity to price.")
 
+    @model_validator(mode="after")
+    def _needs_id_or_name(self) -> Self:
+        if self.type_id is None and not (self.type_name and self.type_name.strip()):
+            raise ValueError("each item needs a type_id or a type_name")
+        return self
+
 
 _SORT_COLUMNS = {
     "type_name": replica.MarketStat.type_name,
@@ -40,10 +47,6 @@ _SORT_COLUMNS = {
     "total_volume_remain": replica.MarketStat.total_volume_remain,
     "days_remaining": replica.MarketStat.days_remaining,
 }
-
-
-def _clamp(value: int, low: int, high: int) -> int:
-    return max(low, min(value, high))
 
 
 def _stat_dict(row: replica.MarketStat) -> dict[str, Any]:
@@ -61,7 +64,9 @@ def _order_dict(row: replica.MarketOrder) -> dict[str, Any]:
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool()
+    tool = gated_tool(mcp, "MARKETS")
+
+    @tool
     async def search_market_items(
         query: str | None = None,
         category_id: int | None = None,
@@ -74,23 +79,23 @@ def register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Search Winter Coalition market stats by item name, category, or group.
 
-        Returns bounded results (`limit` clamped to 1..100) along with `total_matches`.
+        Text filters are case-insensitive substring matches. Returns bounded results
+        (`limit` clamped to 1..100) along with `total_matches`.
         """
-        require_feature("MARKETS")
-        clamped = _clamp(limit, 1, 100)
+        clamped = clamp(limit, 1, 100)
         ms = replica.MarketStat
 
         filters = []
         if query:
-            filters.append(func.lower(ms.type_name).contains(query.strip().lower()))
+            filters.append(contains_ci(ms.type_name, query))
         if category_id is not None:
             filters.append(ms.category_id == category_id)
         if category_name:
-            filters.append(func.lower(ms.category_name).contains(category_name.strip().lower()))
+            filters.append(contains_ci(ms.category_name, category_name))
         if group_id is not None:
             filters.append(ms.group_id == group_id)
         if group_name:
-            filters.append(func.lower(ms.group_name).contains(group_name.strip().lower()))
+            filters.append(contains_ci(ms.group_name, group_name))
 
         sort_col = _SORT_COLUMNS[sort_by]
         order_expr = desc(sort_col) if descending else asc(sort_col)
@@ -102,15 +107,14 @@ def register(mcp: FastMCP) -> None:
                     select(ms).where(*filters).order_by(order_expr, ms.type_id).limit(clamped)
                 )
             )
-            ts = await updated_at(session, "marketstats")
             return {
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": iso(await updated_at(session, "marketstats")),
                 "total_matches": total,
                 "returned": len(rows),
                 "items": [_stat_dict(r) for r in rows],
             }
 
-    @mcp.tool()
+    @tool
     async def get_market_item(
         type_id: int | None = None,
         type_name: str | None = None,
@@ -119,7 +123,6 @@ def register(mcp: FastMCP) -> None:
 
         Pass either `type_id` or exact `type_name` (case-insensitive).
         """
-        require_feature("MARKETS")
         if type_id is None and not type_name:
             raise ValueError("Provide either type_id or type_name")
 
@@ -150,15 +153,12 @@ def register(mcp: FastMCP) -> None:
                 else None,
             )
             result = detail.model_dump(mode="json")
-            if jita and jita.sell_price and jita.sell_price > 0:
-                result["jita_sell_markup_pct"] = round(
-                    (row.price - jita.sell_price) / jita.sell_price * 100, 2
-                )
-            else:
-                result["jita_sell_markup_pct"] = None
+            result["jita_sell_markup_pct"] = (
+                markup_pct(row.price, jita.sell_price) if jita and jita.sell_price else None
+            )
             return result
 
-    @mcp.tool()
+    @tool
     async def get_order_book(
         type_id: int,
         side: Literal["sell", "buy"] | None = None,
@@ -168,8 +168,7 @@ def register(mcp: FastMCP) -> None:
 
         `limit` (1..100, default 20) bounds the number of orders returned per side.
         """
-        require_feature("MARKETS")
-        clamped = _clamp(limit, 1, 100)
+        clamped = clamp(limit, 1, 100)
         orders = replica.MarketOrder
 
         async with open_session() as session:
@@ -181,26 +180,25 @@ def register(mcp: FastMCP) -> None:
                 (r for r in rows if not r.is_buy_order), key=lambda r: (r.price, r.order_id)
             )
             buys = sorted((r for r in rows if r.is_buy_order), key=lambda r: (-r.price, r.order_id))
-            ts = await updated_at(session, "marketorders")
+            want_sell = side in (None, "sell")
+            want_buy = side in (None, "buy")
             return {
                 "type_id": type_id,
-                "updated_at": ts.isoformat() if ts else None,
-                "total_sell_orders": len(sells) if side in (None, "sell") else None,
-                "total_buy_orders": len(buys) if side in (None, "buy") else None,
-                "sell": [_order_dict(r) for r in sells[:clamped]]
-                if side in (None, "sell")
-                else None,
-                "buy": [_order_dict(r) for r in buys[:clamped]] if side in (None, "buy") else None,
+                "updated_at": iso(await updated_at(session, "marketorders")),
+                "total_sell_orders": len(sells) if want_sell else None,
+                "total_buy_orders": len(buys) if want_buy else None,
+                "sell": [_order_dict(r) for r in sells[:clamped]] if want_sell else None,
+                "buy": [_order_dict(r) for r in buys[:clamped]] if want_buy else None,
             }
 
-    @mcp.tool()
+    @tool
     async def get_market_history(type_id: int, days: int = 30) -> dict[str, Any]:
         """Get daily price and volume history for an item plus summary statistics.
 
-        `days` is clamped to 1..730 and ends at the latest day loaded upstream.
+        `days` is clamped to 1..730 and ends at the latest day loaded upstream. Days with no
+        trades have no row, so `days_returned` can be less than `days`.
         """
-        require_feature("MARKETS")
-        clamped_days = _clamp(days, 1, 730)
+        clamped_days = clamp(days, 1, 730)
         history = replica.MarketHistory
 
         async with open_session() as session:
@@ -215,10 +213,9 @@ def register(mcp: FastMCP) -> None:
                         .order_by(history.date)
                     )
                 )
-            ts = await updated_at(session, "market_history")
             body = schemas.MarketHistory(
                 type_id=type_id,
-                updated_at=ts,
+                updated_at=await updated_at(session, "market_history"),
                 history=[
                     schemas.HistoryDay(
                         date=r.date.date(),
@@ -246,21 +243,20 @@ def register(mcp: FastMCP) -> None:
                 result["summary"] = None
             return result
 
-    @mcp.tool()
+    @tool
     async def get_watchlist(
         query: str | None = None,
         category_id: int | None = None,
         group_id: int | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """List items on the Winter Coalition market watchlist."""
-        require_feature("MARKETS")
-        clamped = _clamp(limit, 1, 200)
+        """List items on the Winter Coalition market watchlist (`limit` clamped to 1..200)."""
+        clamped = clamp(limit, 1, 200)
         wl = replica.WatchlistItem
 
         filters = []
         if query:
-            filters.append(func.lower(wl.type_name).contains(query.strip().lower()))
+            filters.append(contains_ci(wl.type_name, query))
         if category_id is not None:
             filters.append(wl.category_id == category_id)
         if group_id is not None:
@@ -282,7 +278,7 @@ def register(mcp: FastMCP) -> None:
                 ],
             }
 
-    @mcp.tool()
+    @tool
     async def get_low_stock_items(
         max_days: float = 5.0,
         min_daily_volume: float = 1.0,
@@ -296,8 +292,7 @@ def register(mcp: FastMCP) -> None:
         Filters tracked market items with `days_remaining <= max_days` and
         `avg_volume >= min_daily_volume`, ranked by fewest days remaining first.
         """
-        require_feature("MARKETS")
-        clamped = _clamp(limit, 1, 100)
+        clamped = clamp(limit, 1, 100)
         ms = replica.MarketStat
 
         filters = [
@@ -305,9 +300,9 @@ def register(mcp: FastMCP) -> None:
             ms.avg_volume >= min_daily_volume,
         ]
         if category_name:
-            filters.append(func.lower(ms.category_name).contains(category_name.strip().lower()))
+            filters.append(contains_ci(ms.category_name, category_name))
         if group_name:
-            filters.append(func.lower(ms.group_name).contains(group_name.strip().lower()))
+            filters.append(contains_ci(ms.group_name, group_name))
         if only_watchlist:
             filters.append(ms.type_id.in_(select(replica.WatchlistItem.type_id)))
 
@@ -321,15 +316,8 @@ def register(mcp: FastMCP) -> None:
                     .limit(clamped)
                 )
             )
-            type_ids = [r.type_id for r in rows]
-            jita_by_id: dict[int, replica.JitaPrice] = {}
-            if type_ids:
-                jita_rows = await session.scalars(
-                    select(replica.JitaPrice).where(replica.JitaPrice.type_id.in_(type_ids))
-                )
-                jita_by_id = {j.type_id: j for j in jita_rows}
+            jita_by_id = await jita_prices(session, [r.type_id for r in rows])
 
-            ts = await updated_at(session, "marketstats")
             items = []
             for r in rows:
                 entry = _stat_dict(r)
@@ -340,7 +328,7 @@ def register(mcp: FastMCP) -> None:
                 items.append(entry)
 
             return {
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": iso(await updated_at(session, "marketstats")),
                 "max_days": max_days,
                 "min_daily_volume": min_daily_volume,
                 "total_matches": total,
@@ -348,7 +336,7 @@ def register(mcp: FastMCP) -> None:
                 "items": items,
             }
 
-    @mcp.tool()
+    @tool
     async def get_market_movers(
         recent_days: int = 7,
         baseline_days: int = 23,
@@ -359,32 +347,40 @@ def register(mcp: FastMCP) -> None:
     ) -> dict[str, Any]:
         """Detect unusual price changes or volume surges from daily market history.
 
-        Compares the most recent `recent_days` window against the preceding `baseline_days` window.
+        Compares the most recent `recent_days` window against the preceding `baseline_days`
+        window. Prices are averages over traded days. Daily volumes are averaged over every
+        day of the window (days without trades count as zero), so thinly traded items are
+        not mistaken for liquid ones. `min_recent_volume` is the total volume traded across
+        the recent window.
         """
-        require_feature("MARKETS")
-        r_days = _clamp(recent_days, 1, 60)
-        b_days = _clamp(baseline_days, 1, 365)
-        clamped = _clamp(limit, 1, 100)
+        r_days = clamp(recent_days, 1, 60)
+        b_days = clamp(baseline_days, 1, 365)
+        clamped = clamp(limit, 1, 100)
         mh = replica.MarketHistory
 
         async with open_session() as session:
-            latest = await session.scalar(select(func.max(mh.date)))
-            ts = await updated_at(session, "market_history")
-            if latest is None:
-                return {
-                    "updated_at": ts.isoformat() if ts else None,
-                    "recent_days": r_days,
-                    "baseline_days": b_days,
-                    "metric": metric,
-                    "direction": direction,
-                    "total_matches": 0,
-                    "returned": 0,
-                    "items": [],
-                }
+            latest, earliest = (
+                await session.execute(select(func.max(mh.date), func.min(mh.date)))
+            ).one()
+            ts = iso(await updated_at(session, "market_history"))
+            result: dict[str, Any] = {
+                "updated_at": ts,
+                "recent_days": r_days,
+                "baseline_days": b_days,
+                "metric": metric,
+                "direction": direction,
+            }
+            if latest is None or earliest is None:
+                return {**result, "total_matches": 0, "returned": 0, "items": []}
 
             recent_start = latest - dt.timedelta(days=r_days - 1)
             baseline_end = recent_start - dt.timedelta(days=1)
             baseline_start = baseline_end - dt.timedelta(days=b_days - 1)
+            # History upstream may not reach back the whole baseline window; average volume
+            # only over the days it covers.
+            baseline_span = (baseline_end - max(baseline_start, earliest)).days + 1
+            if baseline_span <= 0:
+                return {**result, "total_matches": 0, "returned": 0, "items": []}
 
             recent_rows = (
                 await session.execute(
@@ -434,8 +430,8 @@ def register(mcp: FastMCP) -> None:
                     continue
 
                 r_avg_p_f = float(r_avg_p)
-                r_daily_vol = r_vol_int / r_cnt
-                b_daily_vol = b_vol / b_cnt
+                r_daily_vol = r_vol_int / r_days
+                b_daily_vol = b_vol / baseline_span
                 price_chg = round((r_avg_p_f - b_avg_p) / b_avg_p * 100, 2)
                 vol_chg = round((r_daily_vol - b_daily_vol) / b_daily_vol * 100, 2)
                 val = price_chg if metric == "price_change_pct" else vol_chg
@@ -455,8 +451,8 @@ def register(mcp: FastMCP) -> None:
                         "recent_daily_volume": round(r_daily_vol, 2),
                         "baseline_daily_volume": round(b_daily_vol, 2),
                         "volume_change_pct": vol_chg,
-                        "recent_days_observed": int(r_cnt),
-                        "baseline_days_observed": b_cnt,
+                        "recent_days_traded": int(r_cnt),
+                        "baseline_days_traded": b_cnt,
                     }
                 )
 
@@ -468,24 +464,20 @@ def register(mcp: FastMCP) -> None:
                 movers.sort(key=lambda m: (-abs(m[metric]), m["type_id"]))
 
             return {
-                "updated_at": ts.isoformat() if ts else None,
-                "recent_days": r_days,
-                "baseline_days": b_days,
-                "metric": metric,
-                "direction": direction,
+                **result,
                 "total_matches": len(movers),
                 "returned": min(len(movers), clamped),
                 "items": movers[:clamped],
             }
 
-    @mcp.tool()
+    @tool
     async def price_items(items: list[PriceItemRequest]) -> dict[str, Any]:
         """Batch-price a list of items (by `type_id` or `type_name` and `quantity`).
 
         Compares local Winter Coalition market prices against Jita sell/buy prices and flags any
         item where the requested quantity exceeds current local stock. Max 200 items per call.
+        `jita_sell_markup_pct` compares only items priced both locally and in Jita.
         """
-        require_feature("MARKETS")
         if not items:
             raise ValueError("Provide at least one item to price")
         if len(items) > 200:
@@ -516,18 +508,14 @@ def register(mcp: FastMCP) -> None:
                     stats_by_id[row.type_id] = row
                     stats_by_name[row.type_name.lower()] = row
 
-            resolved_ids = set(stats_by_id) | req_ids
-            jita_by_id: dict[int, replica.JitaPrice] = {}
-            if resolved_ids:
-                for j in await session.scalars(
-                    select(replica.JitaPrice).where(replica.JitaPrice.type_id.in_(resolved_ids))
-                ):
-                    jita_by_id[j.type_id] = j
+            jita_by_id = await jita_prices(session, set(stats_by_id) | req_ids)
 
             priced: list[dict[str, Any]] = []
             total_local = 0.0
             total_jita_sell = 0.0
             total_jita_buy = 0.0
+            matched_local = 0.0
+            matched_jita_sell = 0.0
             missing_items = 0
             exceeding_stock = 0
 
@@ -582,6 +570,9 @@ def register(mcp: FastMCP) -> None:
                     total_jita_sell += jita_sell_total
                 if jita_buy_total is not None:
                     total_jita_buy += jita_buy_total
+                if local_total is not None and jita_sell_total is not None:
+                    matched_local += local_total
+                    matched_jita_sell += jita_sell_total
                 if exceeds:
                     exceeding_stock += 1
 
@@ -602,19 +593,13 @@ def register(mcp: FastMCP) -> None:
                     }
                 )
 
-            markup = (
-                round((total_local - total_jita_sell) / total_jita_sell * 100, 2)
-                if total_jita_sell > 0 and total_local > 0
-                else None
-            )
-            ts = await updated_at(session, "marketstats")
             return {
-                "updated_at": ts.isoformat() if ts else None,
+                "updated_at": iso(await updated_at(session, "marketstats")),
                 "summary": {
                     "total_local_isk": round(total_local, 2),
                     "total_jita_sell_isk": round(total_jita_sell, 2),
                     "total_jita_buy_isk": round(total_jita_buy, 2),
-                    "jita_sell_markup_pct": markup,
+                    "jita_sell_markup_pct": markup_pct(matched_local, matched_jita_sell),
                     "missing_items": missing_items,
                     "items_exceeding_stock": exceeding_stock,
                 },

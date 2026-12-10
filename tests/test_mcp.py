@@ -1,8 +1,10 @@
 """Tests for the stateless Streamable HTTP MCP endpoint at /mcp."""
 
 import json
+from pathlib import Path
 from typing import Any
 
+import turso
 from fastapi.testclient import TestClient
 
 from conftest import ALICE, BOB
@@ -47,6 +49,17 @@ def _call_tool(
     if is_error:
         return True, text
     return False, json.loads(text)
+
+
+def _exec_replica(tmp_path: Path, *statements: str) -> None:
+    """Add rows to the test replica built by the `replica_url` fixture."""
+    conn = turso.connect(str(tmp_path / "replica.db"))
+    try:
+        for statement in statements:
+            conn.execute(statement)
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def test_mcp_rejects_missing_or_invalid_token(replica_client: TestClient):
@@ -271,6 +284,8 @@ def test_price_items(replica_client: TestClient):
     assert summary["items_exceeding_stock"] == 1
     assert summary["total_local_isk"] == 20 * 61000000.0 + 5 * 1198900.0
     assert summary["total_jita_sell_isk"] == 20 * 55000000.0
+    # Only Hurricane has both prices; Damage Control II's local cost must not inflate markup.
+    assert summary["jita_sell_markup_pct"] == 10.91
     assert priced["items"][0]["exceeds_local_stock"] is True
     assert priced["items"][1]["exceeds_local_stock"] is False
     assert priced["items"][2]["found"] is False
@@ -281,9 +296,9 @@ def test_get_doctrine_item_demand(replica_client: TestClient):
     assert not is_err
     assert demand["total_items"] == 2
     by_id = {i["type_id"]: i for i in demand["items"]}
-    assert by_id[24702]["total_units_needed"] == 5
+    assert by_id[24702]["units_needed"] == 5
     assert by_id[24702]["jita_sell_price"] == 55000000.0
-    assert by_id[2048]["total_units_needed"] == 13
+    assert by_id[2048]["units_needed"] == 13
     assert by_id[2048]["fits_bottlenecked_count"] == 1
 
 
@@ -311,3 +326,106 @@ def test_get_fit_cost(replica_client: TestClient):
     assert cost["total_jita_sell_isk"] == 55000000.0
     assert cost["items_missing_jita_price"] == 1
     assert cost["items_out_of_stock"] == 0
+    # Markup compares only items priced on both sides (the hull), not the whole local total.
+    assert cost["jita_sell_markup_pct"] == 10.91
+
+
+def test_mcp_cors_preflight_allows_protocol_header(replica_client: TestClient):
+    r = replica_client.options(
+        "/mcp",
+        headers={
+            "Origin": "https://client.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,mcp-protocol-version",
+        },
+    )
+    assert r.status_code == 200
+
+
+def test_tools_are_read_only_and_text_only(replica_client: TestClient):
+    tools = _rpc(replica_client, "tools/list").json()["result"]["tools"]
+    for t in tools:
+        assert t["annotations"]["readOnlyHint"] is True, t["name"]
+        assert "outputSchema" not in t, t["name"]
+
+    r = _rpc(replica_client, "tools/call", {"name": "get_freshness", "arguments": {}})
+    assert "structuredContent" not in r.json()["result"]
+
+
+def test_search_treats_like_wildcards_literally(replica_client: TestClient):
+    for wildcard in ("%", "_"):
+        is_err, data = _call_tool(replica_client, "search_market_items", {"query": wildcard})
+        assert not is_err
+        assert data["total_matches"] == 0
+
+
+def test_ambiguous_fit_name_lists_choices(replica_client: TestClient):
+    is_err, msg = _call_tool(replica_client, "get_fit", {"fit_name": "hurricane"})
+    assert is_err
+    assert "Multiple fits" in msg
+    assert "id=39" in msg and "id=40" in msg
+
+
+def test_price_items_validation(replica_client: TestClient):
+    is_err, msg = _call_tool(replica_client, "price_items", {"items": [{"quantity": 3}]})
+    assert is_err
+    assert "type_id or a type_name" in msg
+
+    is_err, msg = _call_tool(replica_client, "price_items", {"items": []})
+    assert is_err
+
+    is_err, msg = _call_tool(replica_client, "price_items", {"items": [{"type_id": 34}] * 201})
+    assert is_err
+    assert "200" in msg
+
+
+def test_item_demand_uses_largest_shortfall_and_both_flag(
+    tmp_path: Path, replica_client: TestClient
+):
+    # Give fit 40 (flag "both") a target of 25: Hurricane supports 15 of them, so it needs 10.
+    # Fit 39 needs (20 - 15) * 1 = 5 Hurricanes. Shared stock: demand is max(5, 10), not 15.
+    _exec_replica(
+        tmp_path,
+        "INSERT INTO ship_targets (fit_id, fit_name, ship_id, ship_name, ship_target, created_at)"
+        " VALUES (40, 'WC Hurricane Alt', 24702, 'Hurricane', 25, '2026-05-16 21:41:09')",
+    )
+    is_err, demand = _call_tool(replica_client, "get_doctrine_item_demand")
+    assert not is_err
+    hurricane = {i["type_id"]: i for i in demand["items"]}[24702]
+    assert hurricane["fits_bottlenecked_count"] == 2
+    assert hurricane["units_needed"] == 10
+    assert hurricane["estimated_isk_value"] == 10 * 61000000.0
+
+    # Fit 40 is flagged "both", so it counts toward every market, including "deployment".
+    is_err, deployment = _call_tool(
+        replica_client, "get_doctrine_item_demand", {"market_flag": "deployment"}
+    )
+    assert not is_err
+    hurricane = {i["type_id"]: i for i in deployment["items"]}[24702]
+    assert {f["fit_id"] for f in hurricane["fits_bottlenecked"]} == {39, 40}
+
+
+def test_market_movers_counts_untraded_days_as_zero_volume(
+    tmp_path: Path, replica_client: TestClient
+):
+    # Pyerite trades 100 units on 11-22, nothing on 11-23 and 60 on 11-24 (the latest day).
+    # Baseline daily volume is 100 / 2 days = 50, so 60 is a 20% rise, not a 40% fall.
+    _exec_replica(
+        tmp_path,
+        "INSERT INTO market_history (date, type_id, type_name, average, volume, highest, lowest,"
+        " order_count, timestamp) VALUES"
+        " ('2026-11-22 00:00:00.000000', '35', 'Pyerite', 9.0, 100, 9.5, 8.5, 5,"
+        "  '2026-11-24 12:40:07.205286'),"
+        " ('2026-11-24 00:00:00.000000', '35', 'Pyerite', 9.0, 60, 9.5, 8.5, 4,"
+        "  '2026-11-24 12:40:07.205286')",
+    )
+    is_err, movers = _call_tool(
+        replica_client,
+        "get_market_movers",
+        {"recent_days": 1, "baseline_days": 2, "metric": "volume_change_pct"},
+    )
+    assert not is_err
+    pyerite = {m["type_id"]: m for m in movers["items"]}[35]
+    assert pyerite["baseline_daily_volume"] == 50.0
+    assert pyerite["volume_change_pct"] == 20.0
+    assert pyerite["baseline_days_traded"] == 1

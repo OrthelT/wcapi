@@ -10,10 +10,11 @@ from wcapi.api.caching import utc
 from wcapi.api.freshness import SERVED_TABLES
 from wcapi.db import replica
 from wcapi.mcp.auth import open_session
+from wcapi.mcp.tools._common import gated_tool
 
 
 def register(mcp: FastMCP) -> None:
-    @mcp.tool()
+    @gated_tool(mcp, None)
     async def get_freshness() -> dict[str, Any]:
         """Return when each Winter Coalition market and doctrine table was last updated upstream."""
         async with open_session() as session:
