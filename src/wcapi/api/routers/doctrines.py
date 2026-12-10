@@ -137,6 +137,20 @@ def _by_doctrine(
     return {d: (doctrine_name(names[d]), fits) for d, fits in grouped.items()}
 
 
+async def _doctrine_names(session: AsyncSession, doctrine_ids: Collection[int]) -> dict[int, str]:
+    """Canonical name per doctrine across all of its rows (matching _by_doctrine)."""
+    df = replica.DoctrineFit
+    rows = await session.execute(
+        select(df.doctrine_id, df.doctrine_name)
+        .where(df.doctrine_id.in_(doctrine_ids))
+        .order_by(df.doctrine_id, df.fit_id, df.id)
+    )
+    names: dict[int, list[str]] = defaultdict(list)
+    for doctrine_id, name in rows:
+        names[doctrine_id].append(name)
+    return {d: doctrine_name(vals) for d, vals in names.items()}
+
+
 async def _lead_ships(session: AsyncSession, doctrine_ids: Collection[int]) -> dict[int, int]:
     rows = await session.scalars(
         select(replica.LeadShip)
@@ -218,6 +232,8 @@ async def get_fit(fit_id: int, request: Request, response: Response, session: Se
     members = await _memberships(session, fit_id=fit_id)
     if not members:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Fit not found")
+    by_doctrine = _by_doctrine(members)
+    names = await _doctrine_names(session, by_doctrine)
     facts = await _fit_facts(session, [fit_id])
     items = await _items(session, [fit_id])
     body = schemas.FitDetail(
@@ -226,10 +242,10 @@ async def get_fit(fit_id: int, request: Request, response: Response, session: Se
         doctrines=[
             schemas.FitDoctrine(
                 doctrine_id=doctrine_id,
-                doctrine_name=name,
+                doctrine_name=names.get(doctrine_id, name),
                 **_membership_fields(fits[0]),
             )
-            for doctrine_id, (name, fits) in _by_doctrine(members).items()
+            for doctrine_id, (name, fits) in by_doctrine.items()
         ],
         items=items[fit_id],
     )

@@ -44,9 +44,9 @@ def sync_forever(
     """
     if not settings.turso_url:
         raise SystemExit("WCAPI_TURSO_URL is not set")
-    if settings.turso_auth_token is None:
+    token = settings.turso_auth_token.get_secret_value() if settings.turso_auth_token else ""
+    if not token:
         raise SystemExit("WCAPI_TURSO_AUTH_TOKEN is not set")
-    token = settings.turso_auth_token.get_secret_value()
     delay = settings.sync_interval_minutes * 60
     conn: SyncConnection | None = None
     while True:

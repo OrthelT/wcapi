@@ -105,8 +105,16 @@ def test_connect_error_is_logged_and_retried(caplog):
     assert "connect failed" in caplog.text
 
 
-@pytest.mark.parametrize("missing", ["turso_url", "turso_auth_token"])
-def test_requires_turso_settings(missing):
-    settings = make_settings(**{missing: None})
+@pytest.mark.parametrize(
+    ("missing", "value"),
+    [
+        ("turso_url", None),
+        ("turso_url", ""),
+        ("turso_auth_token", None),
+        ("turso_auth_token", SecretStr("")),
+    ],
+)
+def test_requires_turso_settings(missing, value):
+    settings = make_settings(**{missing: value})
     with pytest.raises(SystemExit, match=f"WCAPI_{missing.upper()}"):
         sync_main.sync_forever(settings, connect=lambda *a: FakeConn([]), sleep=lambda s: None)

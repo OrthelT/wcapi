@@ -29,8 +29,8 @@ class TypeInfo(BaseModel):
 
 
 class MarketStat(TypeInfo):
-    price: float = Field(description="Current lowest sell price in the market.")
-    min_price: float
+    price: float = Field(description="5th-percentile sell price in the market.")
+    min_price: float = Field(description="Current lowest sell order price in the market.")
     avg_price: float
     avg_volume: float = Field(description="Average daily volume traded.")
     total_volume_remain: int = Field(description="Units on sale in the market.")

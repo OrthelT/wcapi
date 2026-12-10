@@ -16,12 +16,13 @@ BUSY_TIMEOUT_MS = 5000
 
 
 def _set_sqlite_pragmas(dbapi_conn: DBAPIConnection, _record: ConnectionPoolEntry) -> None:
-    # WAL lets API readers run while the sync process writes. journal_mode persists in the file;
-    # busy_timeout is per connection, so both are set on every new connection.
+    # Set busy_timeout first so journal_mode=WAL waits instead of failing immediately if the
+    # sync process briefly holds a lock. WAL lets API readers run while sync writes;
+    # journal_mode persists in the file and busy_timeout is per connection.
     cur = dbapi_conn.cursor()
     try:
-        cur.execute("PRAGMA journal_mode=WAL")
         cur.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        cur.execute("PRAGMA journal_mode=WAL")
     finally:
         cur.close()
 
