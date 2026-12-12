@@ -38,6 +38,8 @@ packages = ["src/wcapi"]
 [tool.ruff]
 line-length = 100
 src = ["src", "tests"]
+# Plans and specs hold Python snippets that are not meant to be formatted as source.
+extend-exclude = ["docs/superpowers"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "ASYNC"]
