@@ -170,3 +170,45 @@ ResultPanel {
     padding: 0;
     background: transparent;
 }
+
+#tokens {
+    height: auto;
+    max-height: 12;
+    margin-top: 1;
+}
+
+TokenForm,
+TokenReveal {
+    align: center middle;
+    background: $background 60%;
+}
+
+#token-form,
+#token-reveal {
+    width: 70;
+    max-width: 100%;
+    height: auto;
+    border: round $primary;
+    padding: 1 2;
+    background: $background;
+}
+
+#token-value {
+    text-style: bold;
+    text-wrap: nowrap;
+    margin: 1 0;
+}
+
+#token-error {
+    margin-top: 1;
+}
+
+#token-buttons {
+    height: auto;
+    margin-top: 1;
+    align-horizontal: right;
+}
+
+#token-buttons Button {
+    margin-left: 1;
+}

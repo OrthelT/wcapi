@@ -11,6 +11,7 @@ from textual.screen import Screen
 from textual.widgets import Footer, OptionList, Static
 from textual.widgets.option_list import Option
 
+from wcapi import tokens
 from wcapi.admin import settings
 from wcapi.admin.backend import (
     API_UNIT,
@@ -28,6 +29,7 @@ from wcapi.admin.backend import (
 from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.restart import RestartScreen
 from wcapi.admin.screens.setup import NOT_PERMITTED
+from wcapi.admin.screens.tokens import TokensScreen
 from wcapi.admin.updates import Notice, home_notices
 
 NO_ANSWER = "The server did not answer. Press r to try again."
@@ -109,6 +111,7 @@ class HomeScreen(Screen[None]):
         self._notices: list[Notice] = []  # from the last refresh that worked
         self._no_answer = False  # the last refresh failed with a ServerError
         self._refreshing = 0  # refreshes running now
+        self._token_count: int | None = None  # from the last refresh that could read them
 
     @property
     def server(self) -> Server:
@@ -133,7 +136,7 @@ class HomeScreen(Screen[None]):
                 yield Static("", classes="label")
                 yield Static("", id="version-check")
             yield Static("", id="notices", markup=False)
-            yield Menu(*(Option(label, id=key) for key, label in MENU), id="menu")
+            yield Menu(*(self._option(key, label) for key, label in MENU), id="menu")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -213,6 +216,10 @@ class HomeScreen(Screen[None]):
             bad_setting = False
         except settings.SettingsError:
             interval, bad_setting = settings.DEFAULT_INTERVAL_MINUTES, True
+        try:
+            self._token_count = len(tokens.users(server.api_env))
+        except (tokens.TokenError, OSError):
+            self._token_count = None
         now = server.now()
         last_pull = pull.at if pull is not None else None
 
@@ -272,6 +279,9 @@ class HomeScreen(Screen[None]):
         widget.update(Text("\n".join(lines)))
         widget.display = bool(lines)
 
+        menu = self.query_one("#menu", Menu)
+        menu.replace_option_prompt("tokens", self._prompt("tokens", "API tokens"))
+
         entries: list[str] = []
         for notice in notices:
             entry = NOTICE_ENTRIES.get(notice.action or "")
@@ -281,17 +291,25 @@ class HomeScreen(Screen[None]):
             return
         self._notice_entries = entries
         labels = dict(NOTICE_ENTRIES.values())
-        menu = self.query_one("#menu", Menu)
         current = menu.highlighted_option
         menu.set_options(
             [Option(labels[entry], id=entry) for entry in entries]
-            + [Option(label, id=key) for key, label in MENU]
+            + [self._option(key, label) for key, label in MENU]
         )
         menu.highlighted = 0
         if current is not None and current.id is not None and current.id not in labels:
             menu.highlighted = menu.get_option_index(current.id)
 
     # The menu.
+
+    def _prompt(self, key: str, label: str) -> Text:
+        text = Text(label)
+        if key == "tokens" and self._token_count is not None:
+            text.append(f"   {self._token_count} issued", style="dim")
+        return text
+
+    def _option(self, key: str, label: str) -> Option:
+        return Option(self._prompt(key, label), id=key)
 
     def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
         if event.option.id is not None:
@@ -302,6 +320,8 @@ class HomeScreen(Screen[None]):
         match entry:
             case "restart" | "notice-restart":
                 self.app.push_screen(RestartScreen())
+            case "tokens":
+                self.app.push_screen(TokensScreen())
             case _:
                 self.notify("Not built yet")
 
