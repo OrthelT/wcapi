@@ -59,3 +59,53 @@ async def test_not_permitted_propagates(tmp_path: Path):
     sim = SimServer(tmp_path, Scenario(not_permitted=True))
     with pytest.raises(NotPermitted):
         await health.restart_and_check(sim, [API_UNIT])
+
+
+async def test_refused_restart_leaves_the_file_as_it_was(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(not_permitted=True))
+    before = sim.api_env.read_bytes()
+    with pytest.raises(NotPermitted):
+        await health.apply_and_check(
+            sim, [sim.api_env], [API_UNIT], lambda: tokens.add(sim.api_env, "carol", [])
+        )
+    assert sim.api_env.read_bytes() == before
+
+
+async def test_backup_follows_an_out_of_band_change_while_healthy(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    envfile.ensure_backup(sim.api_env)  # left by an earlier change
+    tokens.revoke(sim.api_env, "alice-frontend")  # another terminal, then a manual restart
+    after_revoke = sim.api_env.read_text()
+
+    def failing_change() -> str:
+        sim.scenario.api_down_after_env_change = True  # the API breaks on this change
+        return tokens.add(sim.api_env, "carol", [])
+
+    _, result = await health.apply_and_check(sim, [sim.api_env], [API_UNIT], failing_change)
+    assert not result.ok
+    await health.put_back(sim, [sim.api_env], [API_UNIT])
+    assert sim.api_env.read_text() == after_revoke
+    assert "alice-frontend" not in sim.api_env.read_text()
+
+
+async def test_two_failed_changes_in_a_row_put_back_the_original(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(api_down_after_env_change=True))
+    original = sim.api_env.read_text()
+    for name in ("carol", "dave"):
+        _, result = await health.apply_and_check(
+            sim, [sim.api_env], [API_UNIT], lambda name=name: tokens.add(sim.api_env, name, [])
+        )
+        assert not result.ok
+    await health.put_back(sim, [sim.api_env], [API_UNIT])
+    assert sim.api_env.read_text() == original
+
+
+async def test_healthy_now_looks_once_without_waiting(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    start = sim.now()
+    assert await health.healthy_now(sim, [API_UNIT, SYNC_UNIT])
+    assert sim.now() == start
+    sim.scenario.api_down_after_env_change = True
+    envfile.ensure_backup(sim.api_env)
+    tokens.revoke(sim.api_env, "alice-frontend")
+    assert not await health.healthy_now(sim, [API_UNIT])
