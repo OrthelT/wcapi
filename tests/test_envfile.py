@@ -61,3 +61,9 @@ def test_backup_is_created_once_refreshed_and_restored(env: Path):
     env.write_text("WCAPI_A=3\n")
     envfile.refresh_backup(env)
     assert envfile.backup_path(env).read_text() == "WCAPI_A=3\n"
+
+
+@pytest.mark.parametrize("value", ["a\nB=1", "a\rB=1"])
+def test_set_value_rejects_line_breaks(value: str):
+    with pytest.raises(ValueError, match="line break"):
+        envfile.set_value(["A=1"], "A", value)

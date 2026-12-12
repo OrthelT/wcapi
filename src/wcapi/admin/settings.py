@@ -85,6 +85,8 @@ def parse_credential(text: str) -> str:
     value = text.strip()
     if not value:
         raise SettingsError("The credential can't be blank.")
+    if any(c.isspace() or not c.isprintable() for c in value):
+        raise SettingsError("The credential can't contain spaces or line breaks.")
     return value
 
 

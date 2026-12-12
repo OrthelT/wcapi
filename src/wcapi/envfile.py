@@ -28,6 +28,8 @@ def get_value(lines: list[str], key: str) -> str | None:
 
 def set_value(lines: list[str], key: str, value: str) -> list[str]:
     """Return a new list with one `KEY=value` line, at the first `KEY=` line or the end."""
+    if "\n" in value or "\r" in value:
+        raise ValueError("a settings value can't contain a line break")
     prefix = f"{key}="
     new_line = prefix + value
     result: list[str] = []

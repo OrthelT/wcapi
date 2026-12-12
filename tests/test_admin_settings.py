@@ -105,3 +105,21 @@ def test_write_keeps_turso_url_and_replaces_credential(sim: SimServer):
     lines = envfile.read_lines(sim.sync_env)
     assert envfile.get_value(lines, "WCAPI_TURSO_AUTH_TOKEN") == "new-secret"
     assert envfile.get_value(lines, "WCAPI_TURSO_URL") == "libsql://wcmkt-demo.turso.io"
+
+
+def test_parse_credential_strips_the_ends():
+    assert settings.parse_credential("  abc123 \n") == "abc123"
+
+
+@pytest.mark.parametrize("text", ["", "   "])
+def test_parse_credential_rejects_blank(text: str):
+    with pytest.raises(settings.SettingsError, match="can't be blank"):
+        settings.parse_credential(text)
+
+
+@pytest.mark.parametrize("text", ["abc def", "abc\ndef", "abc\rdef", "abc\tdef"])
+def test_parse_credential_rejects_interior_whitespace(text: str):
+    with pytest.raises(settings.SettingsError) as info:
+        settings.parse_credential(text)
+    assert str(info.value) == "The credential can't contain spaces or line breaks."
+    assert "abc" not in str(info.value)
