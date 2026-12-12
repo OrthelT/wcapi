@@ -5,6 +5,7 @@ from textual.widgets import OptionList
 
 from admin_util import settle, text_of
 from wcapi.admin.app import AdminApp, crash_report, main, preload
+from wcapi.admin.backend import ServerError, UnitState
 from wcapi.admin.screens.home import HomeScreen
 from wcapi.admin.screens.setup import SetupScreen
 from wcapi.admin.sim import SCENARIOS, Scenario, SimServer
@@ -107,3 +108,28 @@ def test_a_crash_is_saved_not_printed(
     assert app.return_code == 1
     assert app.crash_path is not None and "RuntimeError: boom" in app.crash_path.read_text()
     assert "Traceback" not in capsys.readouterr().err
+
+
+async def test_a_failed_status_request_keeps_home_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+
+        async def refused(name: str) -> UnitState:
+            raise ServerError("The server refused the request.", "boom")
+
+        monkeypatch.setattr(sim, "unit", refused)
+        await pilot.press("r")
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+        assert "The server did not answer. Press r to try again." in text_of(app, "#notices")
+        assert "boom" not in text_of(app, "#notices")
+        assert "running" in text_of(app, "#api-status")  # the last known state stays
+
+        monkeypatch.undo()
+        await pilot.press("r")
+        await settle(pilot)
+        assert "The server did not answer" not in text_of(app, "#notices")

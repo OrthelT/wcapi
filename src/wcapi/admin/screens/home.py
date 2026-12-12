@@ -29,6 +29,7 @@ from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.updates import Notice, home_notices
 
+NO_ANSWER = "The server did not answer. Press r to try again."
 REFRESH_SECONDS = 3.0
 FETCH_POLL_SECONDS = 0.5
 
@@ -103,6 +104,8 @@ class HomeScreen(Screen[None]):
         self._checking = False  # a GitHub check is running
         self._check_failed = False
         self._notice_entries: list[str] = []
+        self._notices: list[Notice] = []  # from the last refresh that worked
+        self._no_answer = False  # the last refresh failed with a ServerError
 
     @property
     def server(self) -> Server:
@@ -181,6 +184,17 @@ class HomeScreen(Screen[None]):
         await self._refresh()
 
     async def _refresh(self) -> None:
+        """Read and show the current state. A failed request keeps the last known state on
+        screen with one sentence above the notices; anything unexpected still crashes."""
+        try:
+            await self._load()
+        except ServerError:
+            self._no_answer = True
+        else:
+            self._no_answer = False
+        self._show_notices(self._notices)
+
+    async def _load(self) -> None:
         server = self.server
         api, sync = await server.unit(API_UNIT), await server.unit(SYNC_UNIT)
         update, rollback = await server.unit(UPDATE_UNIT), await server.unit(ROLLBACK_UNIT)
@@ -209,7 +223,7 @@ class HomeScreen(Screen[None]):
             last_pull=last_pull,
             interval_minutes=interval,
         )
-        self._show_notices(notices)
+        self._notices = notices
 
     # Showing what was read.
 
@@ -241,9 +255,11 @@ class HomeScreen(Screen[None]):
         widget.remove_class(*STATE_CLASSES).add_class(kind)
 
     def _show_notices(self, notices: list[Notice]) -> None:
+        lines = [NO_ANSWER] if self._no_answer else []
+        lines += [notice.text for notice in notices]
         widget = self.query_one("#notices", Static)
-        widget.update(Text("\n".join(notice.text for notice in notices)))
-        widget.display = bool(notices)
+        widget.update(Text("\n".join(lines)))
+        widget.display = bool(lines)
 
         entries: list[str] = []
         for notice in notices:
