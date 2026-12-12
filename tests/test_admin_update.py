@@ -1,4 +1,6 @@
 import asyncio
+from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -6,10 +8,19 @@ import pytest
 from admin_util import settle, text_of
 from wcapi.admin import app as app_module
 from wcapi.admin.app import AdminApp
-from wcapi.admin.backend import FETCH_UNIT, ROLLBACK_UNIT, UPDATE_UNIT, ServerError, UnitState
+from wcapi.admin.backend import (
+    FETCH_UNIT,
+    ROLLBACK_UNIT,
+    SYNC_UNIT,
+    UPDATE_UNIT,
+    GitState,
+    ServerError,
+    UnitState,
+)
+from wcapi.admin.screens import update as update_module
 from wcapi.admin.screens.home import HomeScreen
 from wcapi.admin.screens.setup import SetupScreen
-from wcapi.admin.screens.update import UpdateScreen
+from wcapi.admin.screens.update import LOST, SLOW, UpdateScreen
 from wcapi.admin.sim import Scenario, SimServer
 from wcapi.admin.widgets import ConfirmDialog
 
@@ -322,3 +333,232 @@ async def test_home_entries_open_the_update_screen(tmp_path: Path):
             assert isinstance(screen, UpdateScreen) and screen.mode == mode
             await pilot.press("escape")
             await pilot.pause()
+
+
+# Fix round 1.
+
+
+async def test_watched_health_check_ignores_journal_lines_from_before_the_update(
+    tmp_path: Path,
+):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await settle(pilot)
+        sim.log(SYNC_UNIT, "ERROR wcapi.sync: an old problem, fixed since", 3)
+        await sim.sleep(60)
+        await sim.start(UPDATE_UNIT)
+        await open_update(pilot, "watch")
+        assert app.screen.query_one("#result").has_class("ok"), text_of(app, "#result")
+
+
+async def test_one_failed_status_read_does_not_end_the_watch(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    real_unit = sim.unit
+    calls = {"n": 0}
+
+    async def flaky(name: str) -> UnitState:
+        if name == UPDATE_UNIT and UPDATE_UNIT in sim.started:
+            calls["n"] += 1
+            if calls["n"] == 3:
+                raise ServerError("The server did not answer.")
+        return await real_unit(name)
+
+    sim.unit = flaky  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)
+        assert calls["n"] > 3
+        assert text_of(app, "#result").startswith("Updated to 4c2e9f0.")
+
+
+async def test_five_failed_status_reads_in_a_row_lose_track_without_a_failure(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    real_unit = sim.unit
+
+    async def down(name: str) -> UnitState:
+        if name == UPDATE_UNIT and UPDATE_UNIT in sim.started:
+            raise ServerError("The server did not answer.")
+        return await real_unit(name)
+
+    sim.unit = down  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)
+        assert text_of(app, "#result") == LOST
+        assert not app.screen.query_one("#result").has_class("failed")
+        assert not app.screen.query("#put-back") or not app.screen.query_one("#put-back").display
+        assert app.screen.query_one("#update-now").disabled
+        assert not app.screen.query_one("#update-back").disabled
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+
+async def test_watch_shows_the_outcome_of_a_job_that_already_finished(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await settle(pilot)
+        await sim.start(UPDATE_UNIT)
+        await sim.sleep(30)
+        await open_update(pilot, "watch")
+        assert all(line.startswith("✓") for line in text_of(app, "#steps").splitlines())
+        assert text_of(app, "#result").startswith("The update has finished.")
+        assert app.screen.query_one("#reopen").display
+
+
+async def test_watch_with_nothing_recent_shows_the_offer(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path))
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot, "watch")
+        assert not app.screen.query_one("ResultPanel").display
+        assert not app.screen.query_one("#update-now").disabled
+
+
+async def test_watch_of_an_interrupted_update_offers_put_back(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path, Scenario(interrupted=True)))
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot, "watch")
+        assert app.screen.query_one("#result").has_class("failed")
+        assert app.screen.query_one("#put-back").display
+
+
+async def test_an_update_that_never_ends_stops_watching_after_twenty_minutes(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    real_unit = sim.unit
+
+    async def stuck(name: str) -> UnitState:
+        state = await real_unit(name)
+        if name == UPDATE_UNIT and UPDATE_UNIT in sim.started:
+            return UnitState("activating", "success", None, None)
+        return state
+
+    sim.unit = stuck  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        start = sim.now()
+        await run_update(pilot)
+        assert text_of(app, "#result") == SLOW
+        assert sim.now() - start >= timedelta(minutes=20)
+        assert sim.now() - start < timedelta(minutes=21)
+        assert app.screen.query_one("#update-now").disabled
+        assert not app.screen.query_one("#update-back").disabled
+
+
+async def test_put_back_offers_reopen(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(interrupted=True))
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot, "rollback")
+        await pilot.click("#confirm-yes")
+        await settle(pilot)
+        assert text_of(app, "#result").startswith("Put back a81d251.")
+        assert app.screen.query_one("#reopen").display
+
+
+async def test_watched_running_update_offers_reopen(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await settle(pilot)
+        await sim.start(UPDATE_UNIT)
+        await open_update(pilot, "watch")
+        assert app.screen.query_one("#result").has_class("ok")
+        assert app.screen.query_one("#reopen").display
+
+
+async def test_update_without_tool_changes_does_not_offer_reopen(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    real_git = sim.git
+
+    async def git() -> GitState:
+        state = await real_git()
+        paths = tuple(p for p in state.changed_paths if not p[1].startswith("src/wcapi/admin/"))
+        return replace(state, changed_paths=paths)
+
+    sim.git = git  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)
+        assert text_of(app, "#result").startswith("Updated to 4c2e9f0.")
+        assert not app.screen.query_one("#reopen").display
+
+
+async def test_log_view_reads_at_most_200_lines(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    limits: list[int] = []
+    real_journal = sim.journal
+
+    async def journal(units, *, since=None, after=None, limit=500):
+        if UPDATE_UNIT in units:
+            limits.append(limit)
+        return await real_journal(units, since=since, after=after, limit=limit)
+
+    sim.journal = journal  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)  # offer mode
+        await pilot.press("escape")
+        await sim.sleep(60)
+        await open_update(pilot, "watch")  # a job that already finished
+    assert limits and set(limits) == {200}
+
+
+async def test_success_stays_when_the_last_git_read_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+    real_git = sim.git
+    fail = {"on": False}
+
+    async def git() -> GitState:
+        if fail["on"]:
+            raise ServerError("The server did not answer.")
+        return await real_git()
+
+    real_check = update_module.check_units
+
+    async def check(server, units, *, since):
+        result = await real_check(server, units, since=since)
+        fail["on"] = True
+        return result
+
+    sim.git = git  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        monkeypatch.setattr(update_module, "check_units", check)
+        await run_update(pilot)
+        assert text_of(app, "#result").startswith("Updated to 4c2e9f0.")
+        assert app.screen.query_one("#result").has_class("ok")
+        assert app.screen.query_one("#update-now").disabled
+
+
+async def test_notice_rollback_from_home_opens_on_the_put_back_confirmation(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path, Scenario(interrupted=True)))
+    async with app.run_test(size=(100, 34)) as pilot:
+        await settle(pilot)
+        # The notice adds "Put back previous version" above "Update", which keeps the cursor.
+        await pilot.press("up", "enter")
+        await settle(pilot)
+        assert isinstance(app.screen, ConfirmDialog)
+        assert isinstance(app.screen_stack[-2], UpdateScreen)
+        assert app.screen_stack[-2].mode == "rollback"  # type: ignore[attr-defined]
+
+
+async def test_failed_apply_offers_put_back(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(fail_step="apply"))
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)
+        steps = text_of(app, "#steps").splitlines()
+        assert steps[2].startswith("✗") or steps[3].startswith("✗")
+        assert "The update stopped at: " in text_of(app, "#result")
+        assert app.screen.query_one("#put-back").display

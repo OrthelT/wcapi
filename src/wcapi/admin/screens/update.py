@@ -33,7 +33,6 @@ from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.updates import (
     STEPS,
-    StepState,
     UpdateSnapshot,
     manual_steps,
     progress,
@@ -55,11 +54,20 @@ HEALTH_UNITS = (SYNC_UNIT, API_UNIT)
 DIRTY = (
     "The server's copy has local changes, so it can't be updated from here. Nothing was changed."
 )
+LOST = (
+    "Lost track of the update. It keeps running on the server. Go back and choose Watch the update."
+)
+SLOW = (
+    "This is taking longer than expected. It keeps running on the server. "
+    "Go back and choose Watch the update."
+)
 FETCH_FAILED = "Could not reach GitHub. Try again in a moment."
 PUT_BACK = ("put-back", "Put back previous version")
 PUT_BACK_QUESTION = "Put back the previous version? " + API_PAUSE + " " + SYNC_PAUSE
-# The buttons that start or leave something; all are disabled while a job runs.
-JOB_BUTTONS = ("#update-now", "#update-check", "#update-back")
+DID_NOT_FINISH = "The last update did not finish."
+WATCH_DEADLINE = timedelta(minutes=20)  # the units' own start timeouts are 600 s and 120 s
+MAX_MISSES = 5  # status reads in a row that may fail before the screen stops watching
+LOG_LIMIT = 200
 
 
 class UpdateScreen(Screen[None]):
@@ -201,7 +209,8 @@ class UpdateScreen(Screen[None]):
         def confirmed(yes: bool | None) -> None:
             if yes and not self._busy:
                 self._set_busy(True)
-                self._run(ROLLBACK_UNIT, False)
+                # The running tool may differ from the files the put-back leaves on disk.
+                self._run(ROLLBACK_UNIT, True)
 
         self.app.push_screen(ConfirmDialog(PUT_BACK_QUESTION, yes="Put back"), confirmed)
 
@@ -214,13 +223,15 @@ class UpdateScreen(Screen[None]):
             git = await server.git()
             self._show_git(git)
             if self.mode == "watch":
-                job = await self._running_job()
-                if job is not None:
+                found = await self._job_to_watch()
+                if found is not None:
+                    job, running = found
                     self._set_busy(True)
                     self.query_one(ResultPanel).show_working(self._working_text(job))
                     since = server.now() - WATCH_LOOKBACK
-                    # start_head "" never matches HEAD, so the download shows as done.
-                    await self._watch(job, since, "", reopen=False)
+                    # start_head "" never matches HEAD, so the download shows as done. The
+                    # installed range is unknown here, so Reopen is always offered.
+                    await self._watch(job, since, "", reopen=True, watched=True, once=not running)
                     return
         except NotPermitted:
             self._busy = False
@@ -237,21 +248,28 @@ class UpdateScreen(Screen[None]):
                     HealthResult(False, "There is no previous version to put back.")
                 )
 
-    async def _running_job(self) -> str | None:
-        """The update or put-back running now, or the latest one when only wcapi-apply runs."""
+    async def _job_to_watch(self) -> tuple[str, bool] | None:
+        """The job to attach to, and whether it still runs: the update or put-back running
+        now, the latest one while wcapi-apply runs, or the latest one that finished within
+        the last hour. None when there is nothing to watch."""
         server = self.server
         update, rollback = await server.unit(UPDATE_UNIT), await server.unit(ROLLBACK_UNIT)
         if update.active_state == "activating":
-            return UPDATE_UNIT
+            return UPDATE_UNIT, True
         if rollback.active_state == "activating":
-            return ROLLBACK_UNIT
-        if (await server.unit(APPLY_UNIT)).active_state != "activating":
-            return None
+            return ROLLBACK_UNIT, True
+        # One-shot units have no start time; finished_at is the only timestamp they set.
         if rollback.finished_at is not None and (
             update.finished_at is None or rollback.finished_at > update.finished_at
         ):
-            return ROLLBACK_UNIT
-        return UPDATE_UNIT
+            latest, state = ROLLBACK_UNIT, rollback
+        else:
+            latest, state = UPDATE_UNIT, update
+        if (await server.unit(APPLY_UNIT)).active_state == "activating":
+            return latest, True
+        if state.finished_at is not None and state.finished_at >= server.now() - WATCH_LOOKBACK:
+            return latest, False
+        return None
 
     @work(group="update", exclusive=True)
     async def _run(self, job: str, reopen: bool) -> None:
@@ -304,65 +322,115 @@ class UpdateScreen(Screen[None]):
     # The watch loop.
 
     async def _watch(
-        self, job: str, started_at: datetime, start_head: str, *, reopen: bool
+        self,
+        job: str,
+        started_at: datetime,
+        start_head: str,
+        *,
+        reopen: bool,
+        watched: bool = False,
+        once: bool = False,
     ) -> None:
-        """Follow the job until it ends, then run the health check. Raises ServerError."""
+        """Follow the job until it ends, then run the health check. With `once`, the job has
+        already ended and is looked at once. A failed status read is retried; only the health
+        check can raise ServerError."""
         server = self.server
         steps = self.query_one(StepList)
+        # Measured from when watching begins: in watch mode `started_at` is an hour back.
+        deadline = max(started_at, server.now()) + WATCH_DEADLINE
+        misses = 0
         while True:
-            snapshot = UpdateSnapshot(
-                started_at=started_at,
-                start_head=start_head,
-                head=(await server.git()).head.sha,
-                job=await server.unit(job),
-                apply=await server.unit(APPLY_UNIT),
-                api=await server.unit(API_UNIT),
-                sync=await server.unit(SYNC_UNIT),
-            )
+            try:
+                snapshot = await self._snapshot(job, started_at, start_head)
+                log = await self._show_log(started_at)
+            except ServerError:
+                misses += 1
+                if misses >= MAX_MISSES:
+                    self._stop_watching(LOST)
+                    return
+                await server.sleep(POLL_SECONDS)
+                continue
+            misses = 0
             states = progress(snapshot)
-            log = await self._show_log(started_at)
+            steps.set_states((*states, "waiting"))
             if units_failed(snapshot):
-                steps.set_states((*states, "waiting"))
                 failed_at = STEPS[states.index("failed")]
                 await self._finish(HealthResult(False, self._stopped_at(job, failed_at), log))
                 return
             if units_finished(snapshot):
                 break
-            steps.set_states((*states, "waiting"))
+            if once:
+                await self._finish(HealthResult(False, DID_NOT_FINISH, log))
+                return
+            if server.now() >= deadline:
+                self._stop_watching(SLOW)
+                return
             await server.sleep(POLL_SECONDS)
 
         steps.set_states((*states, "running"))
-        # From the moment wcapi-apply started: older journal lines belong to the old processes.
-        apply_began = snapshot.apply.active_since
-        since = max(started_at, apply_began) if apply_began is not None else started_at
+        # The job's end starts wcapi-apply, which restarts the services: journal lines from
+        # before it belong to the old processes.
+        since = snapshot.job.finished_at or started_at
         health = await check_units(server, HEALTH_UNITS, since=since)
-        final: StepState = "done" if health.ok else "failed"
-        steps.set_states((*states, final))
-        await self._show_log(started_at)
+        steps.set_states((*states, "done" if health.ok else "failed"))
+        try:
+            await self._show_log(started_at)
+        except ServerError:
+            pass  # the log view keeps its last lines
         if not health.ok:
-            details = health.details or log
-            await self._finish(HealthResult(False, health.summary, details))
+            await self._finish(HealthResult(False, health.summary, health.details or log))
             return
-        head = (await server.git()).head.short
-        done = "Put back" if job == ROLLBACK_UNIT else "Updated to"
-        await self._finish(HealthResult(True, f"{done} {head}. {health.summary}"), reopen=reopen)
+        if watched:
+            what = "The put-back" if job == ROLLBACK_UNIT else "The update"
+            text = f"{what} has finished. {health.summary}"
+        else:
+            done = "Put back" if job == ROLLBACK_UNIT else "Updated to"
+            text = f"{done} {snapshot.head[:7]}. {health.summary}"
+        await self._finish(HealthResult(True, text), reopen=reopen)
+
+    async def _snapshot(self, job: str, started_at: datetime, start_head: str) -> UpdateSnapshot:
+        server = self.server
+        return UpdateSnapshot(
+            started_at=started_at,
+            start_head=start_head,
+            head=(await server.git()).head.sha,
+            job=await server.unit(job),
+            apply=await server.unit(APPLY_UNIT),
+            api=await server.unit(API_UNIT),
+            sync=await server.unit(SYNC_UNIT),
+        )
 
     async def _show_log(self, since: datetime) -> tuple[str, ...]:
         """Show the job's journal behind "Show details"; return its last lines."""
-        lines = await self.server.journal(LOG_UNITS, since=since)
+        lines = await self.server.journal(LOG_UNITS, since=since, limit=LOG_LIMIT)
         messages = tuple(line.message for line in lines)
         self.query_one("#update-log", Static).update(Text("\n".join(messages)))
         return messages[-DETAIL_LINES:]
 
     async def _finish(self, result: HealthResult, *, reopen: bool = False) -> None:
-        git = await self.server.git()
-        actions = (PUT_BACK,) if not result.ok and git.has_previous else ()
+        try:
+            git: GitState | None = await self.server.git()
+        except ServerError:
+            git = None  # the result still stands; Update now waits for the next git read
         self._busy = False
-        self._show_git(git)
+        if git is None:
+            self._git = None
+            self._enable_buttons()
+        else:
+            self._show_git(git)
+        actions = (PUT_BACK,) if not result.ok and git is not None and git.has_previous else ()
         panel = self.query_one(ResultPanel)
         panel.show(result, actions=actions)
         self.query_one("#reopen").display = result.ok and reopen
         panel.scroll_visible()
+
+    def _stop_watching(self, text: str) -> None:
+        """Stop following a job that may still run: unlock the screen, say so plainly, and
+        keep Update now disabled until git has been read again."""
+        self._busy = False
+        self._git = None
+        self._enable_buttons()
+        self.query_one(ResultPanel).show_working(text)
 
     def _fail(self, error: ServerError) -> None:
         self._set_busy(False)
