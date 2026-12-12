@@ -114,6 +114,21 @@ def test_update_notices():
     ]
 
 
+def test_only_the_latest_job_counts():
+    # A failed update stays "failed" in systemd after a successful put-back. Do not report it.
+    good_put_back: dict[str, Any] = dict(
+        rollback=done(-300), apply=done(-290), api=up(-290), sync=up(-290)
+    )
+    assert notices(update=failed(-600), **good_put_back) == []
+    assert notices(update=failed(-600), rollback=failed(-300)) == [
+        Notice("The last update failed.", "rollback")
+    ]
+    assert notices(update=done(-600), apply=failed(-590)) == [
+        Notice("The last update failed.", "rollback")
+    ]
+    assert notices(update=done(-900), **good_put_back) == []
+
+
 def test_pending_and_stale_sync_notices():
     assert notices(git=git(1)) == [Notice("1 change is ready to install", "update")]
     assert notices(git=git(2)) == [Notice("2 changes are ready to install", "update")]

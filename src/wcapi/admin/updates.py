@@ -46,7 +46,8 @@ def _restarted_since(unit: UnitState, moment: datetime) -> bool:
 
 def progress(s: UpdateSnapshot) -> tuple[StepState, StepState, StepState, StepState]:
     head_changed = s.head != s.start_head
-    if not _finished_since(s.job, s.started_at):
+    job_end = s.job.finished_at
+    if job_end is None or not _finished_since(s.job, s.started_at):
         if head_changed:
             return ("done", "running", "waiting", "waiting")
         return ("running", "waiting", "waiting", "waiting")
@@ -54,8 +55,6 @@ def progress(s: UpdateSnapshot) -> tuple[StepState, StepState, StepState, StepSt
         if head_changed:
             return ("done", "failed", "waiting", "waiting")
         return ("failed", "waiting", "waiting", "waiting")
-    assert s.job.finished_at is not None
-    job_end = s.job.finished_at
     restarted = _restarted_since(s.api, job_end) or _restarted_since(s.sync, job_end)
     if _finished_since(s.apply, job_end):
         if _bad(s.apply):
@@ -100,12 +99,16 @@ def home_notices(
     undo = "rollback" if git.has_previous else None
     if "activating" in (update.active_state, rollback.active_state, apply.active_state):
         notices.append(Notice("An update is in progress.", "watch"))
-    elif any(_bad(u) for u in (update, rollback, apply)):
-        notices.append(Notice("The last update failed.", undo))
     else:
-        ends = [u.finished_at for u in (update, rollback) if u.finished_at is not None]
-        if ends:
-            job_end = max(ends)
+        jobs = [u for u in (update, rollback) if u.finished_at is not None]
+        latest = max(jobs, key=lambda u: u.finished_at or datetime.min) if jobs else None
+        job_end = latest.finished_at if latest is not None else None
+        apply_failed_after = _bad(apply) and (
+            apply.finished_at is None or job_end is None or apply.finished_at >= job_end
+        )
+        if (latest is not None and _bad(latest)) or apply_failed_after:
+            notices.append(Notice("The last update failed.", undo))
+        elif job_end is not None:
             if not _finished_since(apply, job_end):
                 notices.append(Notice("The last update did not finish.", undo))
             elif any(u.active_since is not None and u.active_since < job_end for u in (api, sync)):
