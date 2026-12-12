@@ -133,3 +133,54 @@ def test_placeholder_key_is_reported(tmp_path: Path, capsys: pytest.CaptureFixtu
 def test_missing_file_is_reported(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     assert run(tmp_path / "nope.env", "list") == 1
     assert "does not exist" in capsys.readouterr().err
+
+
+def test_default_env_file_is_in_the_settings_directory():
+    assert tokens.DEFAULT_ENV_FILE == Path("/etc/wcapi/esi-api.env")
+
+
+def test_set_features_keeps_the_same_token(env_file: Path):
+    token = tokens.add(env_file, "carol", ["MARKETS"])
+    tokens.set_features(env_file, "carol", ["DOCTRINES"])
+    assert token_line(env_file) == {
+        hash_token(token): {"username": "carol", "features": ["DOCTRINES"]}
+    }
+
+
+def test_set_features_rejects_unknown_user_and_feature(env_file: Path):
+    tokens.add(env_file, "carol", [])
+    with pytest.raises(tokens.TokenError, match="No token for 'dave'"):
+        tokens.set_features(env_file, "dave", [])
+    with pytest.raises(tokens.TokenError, match="Unknown feature KILLS"):
+        tokens.set_features(env_file, "carol", ["KILLS"])
+
+
+def test_replace_issues_a_new_token_with_the_same_access(env_file: Path):
+    old = tokens.add(env_file, "carol", ["MARKETS", "DOCTRINES"])
+    new = tokens.replace(env_file, "carol")
+    assert new != old
+    assert token_line(env_file) == {
+        hash_token(new): {"username": "carol", "features": ["DOCTRINES", "MARKETS"]}
+    }
+
+
+@pytest.mark.parametrize("name", ["", "has space", "a" * 65, "semi;colon", "ünïcode"])
+def test_add_rejects_bad_names_and_writes_nothing(env_file: Path, name: str):
+    before = env_file.read_text()
+    with pytest.raises(tokens.TokenError, match="1 to 64 letters"):
+        tokens.add(env_file, name, [])
+    assert env_file.read_text() == before
+
+
+def test_cli_set_features_and_replace(env_file: Path, capsys: pytest.CaptureFixture[str]):
+    run(env_file, "add", "carol", "MARKETS")
+    capsys.readouterr()
+    assert run(env_file, "set-features", "carol", "DOCTRINES") == 0
+    assert run(env_file, "replace", "carol") == 0
+    out = capsys.readouterr().out
+    assert hash_token(printed_token(out)) in token_line(env_file)
+    assert token_line(env_file)[hash_token(printed_token(out))]["features"] == ["DOCTRINES"]
+
+
+def test_every_feature_has_help_text():
+    assert set(tokens.FEATURE_HELP) == set(tokens.FEATURES)
