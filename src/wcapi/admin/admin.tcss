@@ -256,3 +256,39 @@ TokenReveal {
 #reopen {
     margin-top: 1;
 }
+
+#logs-frame {
+    height: 100%;
+}
+
+#log-controls {
+    height: auto;
+}
+
+.log-choice {
+    width: 1fr;
+    height: auto;
+}
+
+#log-errors-box {
+    width: 20;
+}
+
+#log-empty {
+    color: $text-muted;
+    margin-top: 1;
+}
+
+.-short #log-empty {
+    margin-top: 0;
+}
+
+#log-view {
+    height: 1fr;
+    min-height: 8;
+    margin-top: 1;
+}
+
+.-short #log-view {
+    margin-top: 0;
+}

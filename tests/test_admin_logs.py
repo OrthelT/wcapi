@@ -1,0 +1,226 @@
+import asyncio
+from datetime import timedelta
+from pathlib import Path
+
+from textual.widgets import RadioSet, RichLog, Switch
+
+from admin_util import settle, text_of
+from wcapi.admin.app import AdminApp
+from wcapi.admin.backend import API_UNIT, SYNC_UNIT, UPDATE_UNIT, ServerError
+from wcapi.admin.screens.home import HomeScreen
+from wcapi.admin.screens.logs import UNREADABLE_TEXT, LogsScreen
+from wcapi.admin.sim import SimServer
+
+
+async def open_logs(pilot) -> LogsScreen:
+    await settle(pilot)
+    screen = LogsScreen()
+    pilot.app.push_screen(screen)
+    await settle(pilot)
+    return screen
+
+
+async def test_source_and_errors_only_filter(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "INFO:     127.0.0.1 - GET /api/freshness 200")
+    sim.log(API_UNIT, "ERROR:    Exception in ASGI application")
+    sim.log(SYNC_UNIT, "INFO wcapi.sync: pull ok changed=True in 1.2s")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        assert any("GET /api/freshness" in ln for ln in screen.lines)
+        assert not any("pull ok" in ln for ln in screen.lines)
+        await pilot.click("#log-errors")
+        await settle(pilot)
+        assert [ln.split("  ", 1)[1] for ln in screen.lines] == [
+            "ERROR:    Exception in ASGI application"
+        ]
+        await pilot.click("#source-sync")
+        await settle(pilot)
+        assert screen.lines == []
+        assert app.screen.query_one("#log-empty").display
+
+
+async def test_new_lines_are_appended_without_duplicates(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "first")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        count = len(screen.lines)
+        await screen.poll()
+        assert len(screen.lines) == count
+        sim.log(API_UNIT, "second")
+        await screen.poll()
+        assert screen.lines[-1].endswith("second") and len(screen.lines) == count + 1
+
+
+async def test_markup_characters_and_long_lines_do_not_break_the_view(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "weird [/] [bold] line " + "x" * 400)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        screen = await open_logs(pilot)
+        assert any("weird [/] [bold] line" in ln for ln in screen.lines)
+
+
+async def test_updates_source_reads_the_update_units(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "api line")
+    sim.log(UPDATE_UNIT, "update line")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        await pilot.click("#source-updates")
+        await settle(pilot)
+        messages = [ln.split("  ", 1)[1] for ln in screen.lines]
+        assert "update line" in messages and "api line" not in messages
+
+
+async def test_ranges_use_local_time(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        now = sim.now()
+        local_midnight = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+        sim.log(API_UNIT, "now")
+        await pilot.click("#range-1h")
+        await settle(pilot)
+        assert screen.lines[-1].endswith("now")
+        assert screen._since() == sim.now() - timedelta(hours=1)
+        await pilot.click("#range-today")
+        await settle(pilot)
+        assert screen._since() == local_midnight
+        assert screen.lines[-1].endswith("now")
+        assert screen.lines[-1].split("  ", 1)[0] == sim.now().astimezone().strftime("%H:%M:%S")
+
+
+async def test_a_poll_in_flight_during_a_reload_is_dropped(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "old view")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        release = asyncio.Event()
+        real = sim.journal
+
+        async def slow(units, **kwargs):
+            lines = await real(units, **kwargs)
+            if "after" in kwargs:
+                await release.wait()
+            return lines
+
+        sim.journal = slow  # type: ignore[method-assign]
+        sim.log(API_UNIT, "late line")
+        poll = asyncio.create_task(screen.poll())
+        await pilot.pause()
+        await pilot.click("#source-sync")  # reload to a different source
+        await settle(pilot)
+        release.set()
+        await poll
+        assert not any("late line" in ln for ln in screen.lines)
+        assert not any("old view" in ln for ln in screen.lines)
+
+
+async def test_a_failed_read_shows_one_line_and_the_screen_keeps_working(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "fine")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        real = sim.journal
+        failing = True
+
+        async def journal(units, **kwargs):
+            if failing:
+                raise ServerError("journalctl failed", "boom")
+            return await real(units, **kwargs)
+
+        sim.journal = journal  # type: ignore[method-assign]
+        await pilot.click("#log-errors")
+        await settle(pilot)
+        assert text_of(app, "#log-empty") == UNREADABLE_TEXT
+        assert app.screen.query_one("#log-empty").display
+        failing = False
+        await pilot.click("#log-errors")
+        await settle(pilot)
+        assert any("fine" in ln for ln in screen.lines)
+        assert text_of(app, "#log-empty") != UNREADABLE_TEXT or not (
+            app.screen.query_one("#log-empty").display
+        )
+
+
+async def test_timer_ticks_poll_but_skip_while_busy(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        calls = 0
+        real = sim.journal
+
+        async def journal(units, **kwargs):
+            nonlocal calls
+            calls += 1
+            return await real(units, **kwargs)
+
+        sim.journal = journal  # type: ignore[method-assign]
+        sim.log(API_UNIT, "a")
+        await pilot.pause(2.3)
+        await settle(pilot)
+        assert any(ln.endswith("a") for ln in screen.lines)
+        screen._in_flight = 1  # a load is still running
+        before = calls
+        screen._tick()
+        await settle(pilot)
+        assert calls == before
+
+
+async def test_esc_goes_back_and_tab_reaches_every_control(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        seen = []
+        for _ in range(5):
+            await pilot.press("tab")
+            focused = app.focused
+            seen.append(focused.id if focused else None)
+        assert {"log-source", "log-range", "log-errors", "log-view"} <= set(seen)
+        # Arrows and Enter pick any of the three buttons in a set.
+        source = screen.query_one("#log-source", RadioSet)
+        source.focus()
+        await pilot.press("down", "enter")
+        await settle(pilot)
+        assert source.pressed_index == 1
+        keys = set(screen.active_bindings)
+        assert {"escape", "tab"} <= keys
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)
+
+
+async def test_home_menu_opens_logs(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+        app.screen.open_entry("logs")
+        await settle(pilot)
+        assert isinstance(app.screen, LogsScreen)
+
+
+async def test_layout_fits_80_by_24(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    for i in range(60):
+        sim.log(API_UNIT, f"line {i}")
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_logs(pilot)
+        for selector in ("#log-source", "#log-range", "#log-errors", "#log-view"):
+            region = app.screen.query_one(selector).region
+            assert region.width > 0 and region.height > 0, selector
+            assert region.right <= 80 and region.bottom <= 24, selector
+        assert app.screen.query_one("#log-view", RichLog).region.height >= 8
+        assert app.screen.query_one("#log-errors", Switch).region.height > 0

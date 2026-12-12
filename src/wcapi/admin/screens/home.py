@@ -27,6 +27,7 @@ from wcapi.admin.backend import (
     UnitState,
 )
 from wcapi.admin.screens import admin_app
+from wcapi.admin.screens.logs import LogsScreen
 from wcapi.admin.screens.restart import RestartScreen
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.screens.tokens import TokensScreen
@@ -323,6 +324,8 @@ class HomeScreen(Screen[None]):
                 self.app.push_screen(RestartScreen())
             case "tokens":
                 self.app.push_screen(TokensScreen())
+            case "logs":
+                self.app.push_screen(LogsScreen())
             case "update":
                 self.app.push_screen(UpdateScreen("offer"))
             case "notice-watch":
