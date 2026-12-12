@@ -127,3 +127,46 @@ TooSmallScreen {
 #too-small {
     width: auto;
 }
+
+ConfirmDialog {
+    align: center middle;
+    background: $background 60%;
+}
+
+#confirm-box {
+    width: 60;
+    max-width: 100%;
+    height: auto;
+    border: round $primary;
+    padding: 1 2;
+    background: $background;
+}
+
+#confirm-text {
+    margin-bottom: 1;
+}
+
+#confirm-buttons {
+    height: auto;
+    align-horizontal: right;
+}
+
+#confirm-buttons Button {
+    margin-left: 1;
+}
+
+ResultPanel {
+    height: auto;
+    margin-top: 1;
+}
+
+#result-actions {
+    height: auto;
+}
+
+#restart-choice {
+    height: auto;
+    border: none;
+    padding: 0;
+    background: transparent;
+}

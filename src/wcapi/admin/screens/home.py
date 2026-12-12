@@ -26,6 +26,7 @@ from wcapi.admin.backend import (
     UnitState,
 )
 from wcapi.admin.screens import admin_app
+from wcapi.admin.screens.restart import RestartScreen
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.updates import Notice, home_notices
 
@@ -299,6 +300,8 @@ class HomeScreen(Screen[None]):
     def open_entry(self, entry: str) -> None:
         """Open what a menu entry names. Each screen's task adds its entry here."""
         match entry:
+            case "restart" | "notice-restart":
+                self.app.push_screen(RestartScreen())
             case _:
                 self.notify("Not built yet")
 
