@@ -292,3 +292,11 @@ TokenReveal {
 .-short #log-view {
     margin-top: 0;
 }
+
+#log-notice {
+    margin-top: 1;
+}
+
+.-short #log-notice {
+    margin-top: 0;
+}

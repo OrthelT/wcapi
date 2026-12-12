@@ -22,6 +22,7 @@ from wcapi.admin.backend import (
     is_error,
 )
 from wcapi.admin.screens import admin_app
+from wcapi.admin.widgets import printable
 
 FOLLOW_SECONDS = 2.0
 EMPTY_TEXT = "Nothing logged in this time range."
@@ -37,7 +38,7 @@ RANGES = ("range-15m", "range-1h", "range-today")
 
 
 def format_line(line: LogLine) -> str:
-    return f"{line.at.astimezone():%H:%M:%S}  {line.message}"
+    return f"{line.at.astimezone():%H:%M:%S}  {printable(line.message)}"
 
 
 class LogsScreen(Screen[None]):
@@ -87,10 +88,12 @@ class LogsScreen(Screen[None]):
                     yield Label("Errors only", classes="label")
                     yield Switch(id="log-errors")
             yield Static(EMPTY_TEXT, id="log-empty", markup=False)
+            yield Static("", id="log-notice", classes="failed", markup=False)
             yield RichLog(id="log-view", markup=False, highlight=False, wrap=True)
         yield Footer()
 
     def on_mount(self) -> None:
+        self.query_one("#log-notice").display = False
         self.set_interval(FOLLOW_SECONDS, self._tick)
         self._request_reload()
 
@@ -136,7 +139,13 @@ class LogsScreen(Screen[None]):
         if text is not None:
             empty.update(text)
 
-    def _append(self, lines: list[LogLine]) -> None:
+    def _show_notice(self, text: str | None) -> None:
+        notice = self.query_one("#log-notice", Static)
+        notice.display = text is not None
+        if text is not None:
+            notice.update(text)
+
+    def _append(self, lines: list[LogLine], *, follow: bool) -> None:
         view = self.query_one("#log-view", RichLog)
         errors_only = self._errors_only()
         error_color = self.app.get_css_variables()["error"]
@@ -145,7 +154,7 @@ class LogsScreen(Screen[None]):
                 continue
             text = format_line(line)
             self._lines.append(text)
-            view.write(Text(text, style=error_color if is_error(line) else ""))
+            view.write(Text(text, style=error_color if is_error(line) else ""), scroll_end=follow)
 
     async def reload(self) -> None:
         """Read the lines of the chosen source and range again, from scratch."""
@@ -164,7 +173,7 @@ class LogsScreen(Screen[None]):
         if generation != self._generation:
             return
         self._reset()
-        self._append(lines)
+        self._append(lines, follow=True)
         if lines:
             self._cursor = lines[-1].cursor
         self._show_empty(None if self._lines else EMPTY_TEXT)
@@ -172,6 +181,7 @@ class LogsScreen(Screen[None]):
     def _reset(self) -> None:
         self._lines = []
         self._cursor = None
+        self._show_notice(None)
         self.query_one("#log-view", RichLog).clear()
 
     async def poll(self) -> None:
@@ -186,12 +196,19 @@ class LogsScreen(Screen[None]):
         try:
             lines = await self.server.journal(self._units(), after=self._cursor)
         except ServerError:
-            return  # the lines already shown stay; the next tick tries again
+            # The lines shown and the cursor stay, so the next tick tries again.
+            if generation == self._generation:
+                self._show_notice(UNREADABLE_TEXT)
+            return
         finally:
             self._in_flight -= 1
-        if generation != self._generation or not lines:
+        if generation != self._generation:
+            return
+        self._show_notice(None)
+        if not lines:
             return
         self._cursor = lines[-1].cursor
-        self._append(lines)
+        # Follow only a view that is at the bottom; one the owner scrolled up stays put.
+        self._append(lines, follow=self.query_one("#log-view", RichLog).is_vertical_scroll_end)
         if self._lines:
             self._show_empty(None)

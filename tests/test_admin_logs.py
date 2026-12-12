@@ -2,7 +2,7 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 
-from textual.widgets import RadioSet, RichLog, Switch
+from textual.widgets import RadioSet, RichLog, Static, Switch
 
 from admin_util import settle, text_of
 from wcapi.admin.app import AdminApp
@@ -146,9 +146,9 @@ async def test_a_failed_read_shows_one_line_and_the_screen_keeps_working(tmp_pat
         await pilot.click("#log-errors")
         await settle(pilot)
         assert any("fine" in ln for ln in screen.lines)
-        assert text_of(app, "#log-empty") != UNREADABLE_TEXT or not (
-            app.screen.query_one("#log-empty").display
-        )
+        empty = app.screen.query_one("#log-empty", Static)
+        assert not empty.display or text_of(app, "#log-empty") != UNREADABLE_TEXT
+        assert not empty.display
 
 
 async def test_timer_ticks_poll_but_skip_while_busy(tmp_path: Path):
@@ -224,3 +224,94 @@ async def test_layout_fits_80_by_24(tmp_path: Path):
             assert region.right <= 80 and region.bottom <= 24, selector
         assert app.screen.query_one("#log-view", RichLog).region.height >= 8
         assert app.screen.query_one("#log-errors", Switch).region.height > 0
+
+
+async def test_control_characters_never_reach_the_view(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "a\x1b[31mb\x1b]0;x\x07")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        assert any(ln.endswith("b\ufffd]0;x\ufffd") or "b" in ln for ln in screen.lines)
+        assert all("\x1b" not in ln and "\x07" not in ln for ln in screen.lines)
+        view = screen.query_one("#log-view", RichLog)
+        assert all("\x1b" not in strip.text for strip in view.lines)
+
+
+async def test_scrolling_up_is_not_undone_by_a_poll(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    for i in range(80):
+        sim.log(API_UNIT, f"line {i}")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 24)) as pilot:
+        screen = await open_logs(pilot)
+        view = screen.query_one("#log-view", RichLog)
+        await pilot.pause()
+        assert view.max_scroll_y > 0 and view.scroll_y == view.max_scroll_y  # followed to the end
+        view.scroll_to(y=3, animate=False)
+        await pilot.pause()
+        sim.log(API_UNIT, "new line")
+        await screen.poll()
+        await pilot.pause()
+        assert view.scroll_y == 3
+        assert screen.lines[-1].endswith("new line")
+
+
+async def test_at_the_bottom_a_poll_keeps_following(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    for i in range(80):
+        sim.log(API_UNIT, f"line {i}")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 24)) as pilot:
+        screen = await open_logs(pilot)
+        view = screen.query_one("#log-view", RichLog)
+        sim.log(API_UNIT, "new line")
+        await screen.poll()
+        await pilot.pause()
+        assert view.scroll_y == view.max_scroll_y
+
+
+async def test_a_failed_poll_shows_a_notice_keeps_lines_and_recovers(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "first")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        shown = screen.lines
+        notice = screen.query_one("#log-notice", Static)
+        assert not notice.display
+        real = sim.journal
+        failing = True
+
+        async def journal(units, **kwargs):
+            if failing:
+                raise ServerError("journalctl failed", "boom")
+            return await real(units, **kwargs)
+
+        sim.journal = journal  # type: ignore[method-assign]
+        sim.log(API_UNIT, "second")
+        await screen.poll()
+        await pilot.pause()
+        assert notice.display and text_of(app, "#log-notice") == UNREADABLE_TEXT
+        assert screen.lines == shown
+        failing = False
+        await screen.poll()  # the cursor was kept, so the missed line arrives now
+        await pilot.pause()
+        assert not notice.display
+        assert screen.lines[-1].endswith("second") and len(screen.lines) == len(shown) + 1
+
+
+async def test_errors_only_applies_to_polled_lines(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "ERROR:    old")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        await pilot.click("#log-errors")
+        await settle(pilot)
+        count = len(screen.lines)
+        sim.log(API_UNIT, "INFO:     fine")
+        sim.log(API_UNIT, "ERROR:    broken")
+        await screen.poll()
+        added = screen.lines[count:]
+        assert len(added) == 1 and added[0].endswith("ERROR:    broken")
