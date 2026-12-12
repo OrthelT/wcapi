@@ -30,6 +30,7 @@ from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.restart import RestartScreen
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.screens.tokens import TokensScreen
+from wcapi.admin.screens.update import UpdateScreen
 from wcapi.admin.updates import Notice, home_notices
 
 NO_ANSWER = "The server did not answer. Press r to try again."
@@ -322,6 +323,12 @@ class HomeScreen(Screen[None]):
                 self.app.push_screen(RestartScreen())
             case "tokens":
                 self.app.push_screen(TokensScreen())
+            case "update":
+                self.app.push_screen(UpdateScreen("offer"))
+            case "notice-watch":
+                self.app.push_screen(UpdateScreen("watch"))
+            case "notice-rollback":
+                self.app.push_screen(UpdateScreen("rollback"))
             case _:
                 self.notify("Not built yet")
 

@@ -220,3 +220,39 @@ TokenReveal {
     color: $text-muted;
     text-style: dim;
 }
+
+#update-changes,
+#update-dirty {
+    margin-top: 1;
+}
+
+#update-buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+#update-buttons Button {
+    margin-right: 1;
+}
+
+#steps-row {
+    height: auto;
+    margin-top: 1;
+}
+
+#steps {
+    width: 1fr;
+}
+
+#show-details {
+    margin-top: 2;
+}
+
+#update-log {
+    margin-top: 1;
+    color: $text-muted;
+}
+
+#reopen {
+    margin-top: 1;
+}
