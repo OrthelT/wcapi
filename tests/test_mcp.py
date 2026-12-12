@@ -429,3 +429,38 @@ def test_market_movers_counts_untraded_days_as_zero_volume(
     assert pyerite["baseline_daily_volume"] == 50.0
     assert pyerite["volume_change_pct"] == 20.0
     assert pyerite["baseline_days_traded"] == 1
+
+
+# Fit 41 joins doctrine 21 with a doctrine_name that disagrees with the doctrine's other rows.
+_DISSENTING_FIT = (
+    "INSERT INTO doctrine_fits (doctrine_name, fit_name, ship_type_id, doctrine_id, fit_id,"
+    " ship_name, target, market_flag, friendly_name) VALUES"
+    " ('hurricane fleet', 'WC Hurricane Third', 24702, 21, 41, 'Hurricane', 5, 'primary', NULL)"
+)
+
+
+def test_get_fit_uses_canonical_doctrine_name(tmp_path: Path, replica_client: TestClient):
+    """As in /api/fits/{fit_id}: the doctrine's majority name, not the fit's own row's name."""
+    _exec_replica(tmp_path, _DISSENTING_FIT)
+    is_err, fit = _call_tool(replica_client, "get_fit", {"fit_id": 41})
+    assert not is_err
+    assert [d["doctrine_name"] for d in fit["doctrines"]] == ["Hurricane Fleet"]
+
+
+def test_get_item_doctrine_usage_uses_canonical_doctrine_name(
+    tmp_path: Path, replica_client: TestClient
+):
+    _exec_replica(
+        tmp_path,
+        _DISSENTING_FIT,
+        "INSERT INTO doctrines (fit_id, ship_id, ship_name, hulls, type_id, type_name, fit_qty,"
+        " fits_on_mkt, total_stock, price, avg_vol, days, group_id, group_name, category_id,"
+        " category_name, timestamp) VALUES (41, 24702, 'Hurricane', 15, 3841,"
+        " 'Large Shield Extender II', 2, 9, 18, 1500000.0, 4, 4.5, 38, 'Shield Extender', 7,"
+        " 'Module', '2026-11-25 07:26:41')",
+    )
+    # No other fit uses this item, so the tool loads only fit 41's doctrine_fits row.
+    is_err, usage = _call_tool(replica_client, "get_item_doctrine_usage", {"type_id": 3841})
+    assert not is_err
+    by_fit = {f["fit_id"]: f for f in usage["fits"]}
+    assert [d["doctrine_name"] for d in by_fit[41]["doctrines"]] == ["Hurricane Fleet"]

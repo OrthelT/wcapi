@@ -156,6 +156,9 @@ def register(mcp: FastMCP) -> None:
             members = await doctrine_queries._memberships(session, fit_id=resolved_fit_id)
             if not members:
                 raise ValueError(f"Fit {resolved_fit_id} not found")
+            by_doctrine = doctrine_queries._by_doctrine(members)
+            # `members` holds only this fit's rows; the canonical name needs every row.
+            names = await doctrine_queries._doctrine_names(session, by_doctrine)
             facts = await doctrine_queries._fit_facts(session, [resolved_fit_id])
             items = await doctrine_queries._items(session, [resolved_fit_id])
             body = schemas.FitDetail(
@@ -164,10 +167,10 @@ def register(mcp: FastMCP) -> None:
                 doctrines=[
                     schemas.FitDoctrine(
                         doctrine_id=d_id,
-                        doctrine_name=d_name,
+                        doctrine_name=names.get(d_id, d_name),
                         **doctrine_queries._membership_fields(d_fits[0]),
                     )
-                    for d_id, (d_name, d_fits) in doctrine_queries._by_doctrine(members).items()
+                    for d_id, (d_name, d_fits) in by_doctrine.items()
                 ],
                 items=items[resolved_fit_id],
             )
@@ -420,6 +423,8 @@ def register(mcp: FastMCP) -> None:
                 )
             )
             grouped = doctrine_queries._by_doctrine(relevant_members)
+            # `relevant_members` holds only these fits' rows; the canonical name needs every row.
+            names = await doctrine_queries._doctrine_names(session, grouped)
             facts = await doctrine_queries._fit_facts(session, fit_ids)
 
             fit_doctrines: dict[int, list[dict[str, Any]]] = {}
@@ -428,7 +433,7 @@ def register(mcp: FastMCP) -> None:
                 for m in d_fits:
                     fit_rep.setdefault(m.fit_id, m)
                     fit_doctrines.setdefault(m.fit_id, []).append(
-                        {"doctrine_id": d_id, "doctrine_name": d_name}
+                        {"doctrine_id": d_id, "doctrine_name": names.get(d_id, d_name)}
                     )
 
             usages: list[dict[str, Any]] = []
