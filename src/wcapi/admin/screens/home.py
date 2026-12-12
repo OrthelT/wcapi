@@ -30,6 +30,7 @@ from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.updates import Notice, home_notices
 
 NO_ANSWER = "The server did not answer. Press r to try again."
+BAD_SETTING = "A setting could not be read. Open Settings to fix it."
 REFRESH_SECONDS = 3.0
 FETCH_POLL_SECONDS = 0.5
 
@@ -106,6 +107,7 @@ class HomeScreen(Screen[None]):
         self._notice_entries: list[str] = []
         self._notices: list[Notice] = []  # from the last refresh that worked
         self._no_answer = False  # the last refresh failed with a ServerError
+        self._refreshing = 0  # refreshes running now
 
     @property
     def server(self) -> Server:
@@ -138,11 +140,12 @@ class HomeScreen(Screen[None]):
         self.set_interval(REFRESH_SECONDS, self._tick)
 
     def on_screen_resume(self) -> None:
-        if self._opened:
+        if self._opened and not self._refreshing:
             self._refresh_soon()
 
     def _tick(self) -> None:
-        if self._opened and self.is_current:
+        # Skip rather than replace: on a slow server, replacing would mean no refresh ever ends.
+        if self._opened and self.is_current and not self._refreshing:
             self._refresh_soon()
 
     # Workers.
@@ -162,7 +165,7 @@ class HomeScreen(Screen[None]):
         await self._refresh()
         await self._check_github()
 
-    @work(group="refresh", exclusive=True)
+    @work(group="refresh")
     async def _refresh_soon(self) -> None:
         await self._refresh()
 
@@ -186,12 +189,15 @@ class HomeScreen(Screen[None]):
     async def _refresh(self) -> None:
         """Read and show the current state. A failed request keeps the last known state on
         screen with one sentence above the notices; anything unexpected still crashes."""
+        self._refreshing += 1
         try:
             await self._load()
         except ServerError:
             self._no_answer = True
         else:
             self._no_answer = False
+        finally:
+            self._refreshing -= 1
         self._show_notices(self._notices)
 
     async def _load(self) -> None:
@@ -201,7 +207,11 @@ class HomeScreen(Screen[None]):
         apply, fetch = await server.unit(APPLY_UNIT), await server.unit(FETCH_UNIT)
         git = await server.git()
         pull = await server.last_line(SYNC_UNIT, "pull ok")
-        interval = settings.load(server.api_env, server.sync_env).interval_minutes
+        try:
+            interval = settings.load(server.api_env, server.sync_env).interval_minutes
+            bad_setting = False
+        except settings.SettingsError:
+            interval, bad_setting = settings.DEFAULT_INTERVAL_MINUTES, True
         now = server.now()
         last_pull = pull.at if pull is not None else None
 
@@ -223,7 +233,7 @@ class HomeScreen(Screen[None]):
             last_pull=last_pull,
             interval_minutes=interval,
         )
-        self._notices = notices
+        self._notices = [Notice(BAD_SETTING, None), *notices] if bad_setting else notices
 
     # Showing what was read.
 

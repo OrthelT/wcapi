@@ -25,6 +25,7 @@ from wcapi.admin.sim import SCENARIOS, SimServer
 
 MIN_WIDTH, MIN_HEIGHT = 60, 15
 CRASHED = "wcapi admin hit a problem and closed. Details were saved to {path}."
+CRASHED_UNSAVED = "wcapi admin hit a problem and closed. The details could not be saved."
 # Modules that do work when imported: command-line entry points, and Textual's sleep benchmark.
 PRELOAD_SKIP = ("__main__", "textual._sleep")
 
@@ -48,7 +49,8 @@ class AdminApp(App[str]):
     def __init__(self, server: Server):
         super().__init__()
         self.server = server
-        self.crash_path: Path | None = None
+        self.crashed = False
+        self.crash_path: Path | None = None  # set when the crash details were saved
 
     def on_mount(self) -> None:
         self.theme = "ansi-dark"
@@ -59,12 +61,26 @@ class AdminApp(App[str]):
         self._fit(event.size.width, event.size.height)
 
     def _fit(self, width: int, height: int) -> None:
+        """Keep exactly one `TooSmallScreen` on top while the terminal is too small, and none
+        anywhere in the stack otherwise. A dialog can open above it while the window is small."""
         small = width < MIN_WIDTH or height < MIN_HEIGHT
-        showing = isinstance(self.screen, TooSmallScreen)
-        if small and not showing:
+        if small and isinstance(self.screen, TooSmallScreen):
+            buried = self.screen_stack[:-1]
+        else:
+            buried = self.screen_stack
+        for screen in buried:
+            if isinstance(screen, TooSmallScreen):
+                self._drop_buried(screen)
+        if small and not isinstance(self.screen, TooSmallScreen):
             self.push_screen(TooSmallScreen())
-        elif showing and not small:
+        elif not small and isinstance(self.screen, TooSmallScreen):
             self.pop_screen()
+
+    def _drop_buried(self, screen: Screen[None]) -> None:
+        """Take a screen out from under the top one. Textual can only pop the top screen, so
+        this edits the stack and then lets Textual suspend and remove it as `pop_screen` does."""
+        self._screen_stack.remove(screen)
+        self.call_later(self._replace_screen, screen)
 
     def setup_incomplete(self, message: str) -> None:
         """Replace every open screen with the "Setup incomplete" screen."""
@@ -75,15 +91,29 @@ class AdminApp(App[str]):
 
     def _fatal_error(self) -> None:
         # Textual would print a traceback; the owner gets one sentence and a file instead.
-        self.crash_path = crash_report(traceback.format_exc())
-        self._close_messages_no_wait()
+        # This must never raise, or Textual's own traceback handling takes over.
+        self.crashed = True
+        try:
+            self.crash_path = crash_report(traceback.format_exc())
+        except Exception:
+            self.crash_path = None
+        finally:
+            self._close_messages_no_wait()
 
 
 def crash_report(text: str) -> Path:
+    """Save the details to ~/.cache/wcapi-admin/last-error.txt, or to a new file in the
+    temporary directory when the cache directory cannot be written."""
     path = Path.home() / ".cache" / "wcapi-admin" / "last-error.txt"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
-    return path
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        return path
+    except OSError:
+        handle, name = tempfile.mkstemp(prefix="wcapi-admin-error-", suffix=".txt")
+        with os.fdopen(handle, "w") as file:
+            file.write(text)
+        return Path(name)
 
 
 def preload() -> None:
@@ -128,8 +158,9 @@ def main(argv: list[str] | None = None) -> int:
     preload()
     app = AdminApp(server)
     result = app.run()
-    if app.crash_path is not None:
-        print(CRASHED.format(path=app.crash_path), file=sys.stderr)
+    if app.crashed:
+        saved = app.crash_path
+        print(CRASHED.format(path=saved) if saved else CRASHED_UNSAVED, file=sys.stderr)
         return 1
     if result == "reopen":
         os.execv(sys.argv[0], sys.argv)

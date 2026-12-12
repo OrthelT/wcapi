@@ -1,10 +1,16 @@
+import asyncio
+import os
+import tempfile
 from pathlib import Path
 
 import pytest
-from textual.widgets import OptionList
+from textual.screen import ModalScreen
+from textual.widgets import OptionList, Static
+from textual.worker import WorkerState
 
 from admin_util import settle, text_of
-from wcapi.admin.app import AdminApp, crash_report, main, preload
+from wcapi import envfile
+from wcapi.admin.app import AdminApp, TooSmallScreen, crash_report, main, preload
 from wcapi.admin.backend import ServerError, UnitState
 from wcapi.admin.screens.home import HomeScreen
 from wcapi.admin.screens.setup import SetupScreen
@@ -133,3 +139,106 @@ async def test_a_failed_status_request_keeps_home_open(
         await pilot.press("r")
         await settle(pilot)
         assert "The server did not answer" not in text_of(app, "#notices")
+
+
+@pytest.mark.parametrize(
+    ("env", "line"),
+    [
+        ("sync_env", "WCAPI_SYNC_INTERVAL_MINUTES=abc"),
+        ("api_env", "WCAPI_CORS_ALLOW_ORIGINS=not-json"),
+    ],
+)
+async def test_a_bad_setting_keeps_home_open(tmp_path: Path, env: str, line: str):
+    sim = SimServer(tmp_path, SCENARIOS["sync-stale"])
+    path: Path = getattr(sim, env)
+    key, _, value = line.partition("=")
+    envfile.write_lines(path, envfile.set_value(envfile.read_lines(path), key, value))
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+        notices = text_of(app, "#notices")
+        assert "A setting could not be read. Open Settings to fix it." in notices
+        # the default 5-minute interval still drives the stale-sync rule
+        assert "has not pulled successfully for 23 minutes" in notices
+
+
+async def test_a_tick_never_cancels_a_running_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        home = app.screen
+        assert isinstance(home, HomeScreen)
+        gate = asyncio.Event()
+        unit = sim.unit
+
+        async def slow(name: str) -> UnitState:
+            await gate.wait()
+            return await unit(name)
+
+        monkeypatch.setattr(sim, "unit", slow)
+        home._tick()
+        await pilot.pause()
+        first = [w for w in app.workers if w.group == "refresh"]
+        assert len(first) == 1 and first[0].state == WorkerState.RUNNING
+        home._tick()  # the first refresh is still waiting on the gate
+        await pilot.pause()
+        gate.set()
+        await settle(pilot)
+        assert first[0].state == WorkerState.SUCCESS
+
+
+class Dialog(ModalScreen[None]):
+    def compose(self):
+        yield Static("dialog")
+
+
+async def test_the_size_guard_works_under_a_dialog(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        dialog = Dialog()
+        app.push_screen(dialog)  # a dialog open before the window shrinks
+        await pilot.pause()
+        await pilot.resize_terminal(50, 12)
+        await pilot.pause()
+        assert isinstance(app.screen, TooSmallScreen)
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
+        assert app.screen is dialog
+        assert not any(isinstance(s, TooSmallScreen) for s in app.screen_stack)
+
+        app.pop_screen()
+        await pilot.resize_terminal(50, 12)
+        await pilot.pause()
+        dialog = Dialog()
+        app.push_screen(dialog)  # a dialog opened while the window is too small
+        await pilot.pause()
+        await pilot.resize_terminal(50, 13)
+        await pilot.pause()
+        assert isinstance(app.screen, TooSmallScreen)  # shown on top, once
+        assert sum(isinstance(s, TooSmallScreen) for s in app.screen_stack) == 1
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
+        assert app.screen is dialog
+        assert not any(isinstance(s, TooSmallScreen) for s in app.screen_stack)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only directory")
+def test_crash_report_falls_back_to_the_temp_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    home = tmp_path / "home"
+    home.mkdir()
+    home.chmod(0o500)
+    monkeypatch.setenv("HOME", str(home))
+    try:
+        path = crash_report("Traceback: boom")
+        assert path.parent == Path(tempfile.gettempdir())
+        assert path.read_text() == "Traceback: boom"
+        path.unlink()
+    finally:
+        home.chmod(0o700)
