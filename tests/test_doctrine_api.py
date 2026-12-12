@@ -1,8 +1,13 @@
+from pathlib import Path
+
 import pytest
+import turso
 from fastapi.testclient import TestClient
 
-from conftest import ALICE, BOB
+from conftest import ALICE, API_TOKENS, BOB, build_replica
+from wcapi.api.main import create_app
 from wcapi.api.routers.doctrines import doctrine_name, readiness_pct
+from wcapi.config import Settings
 
 # Fit 39: items have fits_on_mkt 15 and 7.5 -> 7 complete fits (truncated, as wcmkts_new does);
 # ship_targets target 20 -> round(7 / 20 * 100) = 35%.
@@ -142,3 +147,38 @@ def test_readiness_pct(fits_on_mkt: int | None, target: int | None, expected: in
 def test_doctrine_name_uses_most_common_then_first():
     assert doctrine_name(["Special Fits", "special fits", "Special Fits"]) == "Special Fits"
     assert doctrine_name(["SUBS - WC Maelstroms", "WC-EN Shield DPS"]) == "SUBS - WC Maelstroms"
+
+
+def test_fit_detail_uses_canonical_doctrine_name(tmp_path: Path):
+    """A fit whose own doctrine_fits row has a dissenting doctrine_name still reports the
+    doctrine's canonical (majority) name, matching /api/doctrines."""
+    path = tmp_path / "replica.db"
+    build_replica(path)
+    conn = turso.connect(str(path))
+    try:
+        conn.execute(
+            "INSERT INTO doctrine_fits "
+            "(doctrine_name, fit_name, ship_type_id, doctrine_id, fit_id, ship_name, target, "
+            "market_flag, friendly_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                "hurricane fleet",
+                "WC Hurricane Third",
+                24702,
+                21,
+                41,
+                "Hurricane",
+                5,
+                "primary",
+                None,
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    settings = Settings(database_url=f"sqlite+aioturso:///{path}", api_tokens=API_TOKENS)
+    with TestClient(create_app(settings)) as client:
+        doctrine = client.get("/api/doctrines/21", headers=ALICE).json()
+        fit = client.get("/api/fits/41", headers=ALICE).json()
+    assert doctrine["name"] == "Hurricane Fleet"
+    assert fit["doctrines"][0]["doctrine_name"] == "Hurricane Fleet"

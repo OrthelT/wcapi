@@ -728,11 +728,12 @@
             "type": "string"
           },
           "min_price": {
+            "description": "Current lowest sell order price in the market.",
             "title": "Min Price",
             "type": "number"
           },
           "price": {
-            "description": "Current lowest sell price in the market.",
+            "description": "5th-percentile sell price in the market.",
             "title": "Price",
             "type": "number"
           },
@@ -811,11 +812,12 @@
             "description": "Jita prices, or null if not tracked."
           },
           "min_price": {
+            "description": "Current lowest sell order price in the market.",
             "title": "Min Price",
             "type": "number"
           },
           "price": {
-            "description": "Current lowest sell price in the market.",
+            "description": "5th-percentile sell price in the market.",
             "title": "Price",
             "type": "number"
           },

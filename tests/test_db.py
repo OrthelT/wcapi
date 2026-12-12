@@ -4,7 +4,7 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from wcapi.db.session import BUSY_TIMEOUT_MS, make_engine
+from wcapi.db.session import BUSY_TIMEOUT_MS, _set_sqlite_pragmas, make_engine
 
 
 async def test_engine_sets_wal_and_busy_timeout(tmp_path: Path):
@@ -15,6 +15,24 @@ async def test_engine_sets_wal_and_busy_timeout(tmp_path: Path):
             assert (await conn.execute(text("PRAGMA busy_timeout"))).scalar() == BUSY_TIMEOUT_MS
     finally:
         await engine.dispose()
+
+
+def test_sqlite_pragmas_set_busy_timeout_before_wal():
+    executed: list[str] = []
+
+    class FakeCursor:
+        def execute(self, sql: str) -> None:
+            executed.append(sql)
+
+        def close(self) -> None:
+            pass
+
+    class FakeConn:
+        def cursor(self) -> FakeCursor:
+            return FakeCursor()
+
+    _set_sqlite_pragmas(FakeConn(), None)  # type: ignore[arg-type]
+    assert executed == [f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}", "PRAGMA journal_mode=WAL"]
 
 
 # Runs in a separate process, like an API worker reading while the sync process is connected.
