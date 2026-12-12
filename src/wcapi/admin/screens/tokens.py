@@ -42,10 +42,9 @@ class TokenForm(ModalScreen[tuple[str, list[str]] | None]):
             yield Static("Name", classes="muted")
             yield Input(self.username or "", id="token-name", disabled=editing)
             for feature in tokens.FEATURES:
-                label = f"{feature.title()}   {tokens.FEATURE_HELP.get(feature, '')}".rstrip()
-                yield Checkbox(
-                    Text(label), feature in self.features, id=f"feature-{feature}", classes="box"
-                )
+                yield Checkbox(feature.title(), feature in self.features, id=f"feature-{feature}")
+                if help_text := tokens.FEATURE_HELP.get(feature, ""):
+                    yield Static(help_text, id=f"help-{feature}", classes="help", markup=False)
             yield Static("Neither box: /api/freshness only", classes="muted", markup=False)
             yield Static(
                 "Creating a token restarts the API (about 2 seconds).",

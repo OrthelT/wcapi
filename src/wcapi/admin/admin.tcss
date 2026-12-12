@@ -212,3 +212,11 @@ TokenReveal {
 #token-buttons Button {
     margin-left: 1;
 }
+
+#token-form .help {
+    width: 100%;
+    height: auto;
+    padding-left: 4;
+    color: $text-muted;
+    text-style: dim;
+}

@@ -2,7 +2,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from textual.widgets import Checkbox, DataTable, Input, OptionList
+from textual.widgets import DataTable, Input, OptionList
 
 from admin_util import settle, text_of
 from wcapi import tokens
@@ -93,7 +93,7 @@ async def test_form_follows_tokens_features(tmp_path: Path, monkeypatch: pytest.
         await pilot.press("n")
         await pilot.pause()
         assert app.screen.query("#feature-KILLS")
-        assert "MCP market tools" in str(app.screen.query_one("#feature-MARKETS", Checkbox).label)
+        assert "MCP market tools" in text_of(app, "#help-MARKETS")
 
 
 async def test_change_access_keeps_the_token(tmp_path: Path):
@@ -241,3 +241,39 @@ async def test_home_shows_and_updates_the_token_count(tmp_path: Path):
         assert isinstance(app.screen, HomeScreen)
         menu = app.screen.query_one("#menu", OptionList)
         assert "2 issued" in str(menu.get_option("tokens").prompt)
+
+
+def assert_inside(app: AdminApp, ids: list[str], size: tuple[int, int]) -> None:
+    """Every widget whose id equals one of `ids` or starts with one ending in `-`."""
+    found = [
+        w
+        for w in app.screen.query("*")
+        if w.id and any(w.id == i or (i.endswith("-") and w.id.startswith(i)) for i in ids)
+    ]
+    assert len(found) >= len(ids)
+    for widget in found:
+        region = widget.region
+        assert region.width > 0 and region.height > 0, widget.id
+        assert region.right <= size[0] and region.bottom <= size[1], (widget.id, region)
+
+
+async def test_form_and_reveal_fit_80_by_24(tmp_path: Path):
+    size = (80, 24)
+    app = AdminApp(SimServer(tmp_path))
+    async with app.run_test(size=size) as pilot:
+        await open_tokens(pilot)
+        await pilot.press("n")
+        await pilot.pause()
+        assert isinstance(app.screen, TokenForm)
+        assert app.screen.query("#feature-MARKETS") and app.screen.query("#help-DOCTRINES")
+        assert_inside(
+            app,
+            ["token-name", "feature-", "help-", "token-save", "token-cancel"],
+            size,
+        )
+        app.pop_screen()
+        await pilot.pause()
+        app.push_screen(TokenReveal("carol", "x" * 43))
+        await pilot.pause()
+        assert_inside(app, ["token-value", "token-copy", "token-done"], size)
+        assert app.screen.query_one("#token-value").region.height == 1
