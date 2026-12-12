@@ -33,6 +33,7 @@ from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.screens.tokens import TokensScreen
 from wcapi.admin.screens.update import UpdateScreen
 from wcapi.admin.updates import Notice, home_notices
+from wcapi.admin.widgets import printable
 
 NO_ANSWER = "The server did not answer. Press r to try again."
 BAD_SETTING = "A setting could not be read. Open Settings to fix it."
@@ -229,7 +230,9 @@ class HomeScreen(Screen[None]):
         self._show_unit("#api-status", api, f"up {duration(now - since)}" if since else "")
         pulled = f"last pull {ago(now - last_pull)}" if last_pull else "no pull yet"
         self._show_unit("#sync-status", sync, pulled)
-        self.query_one("#version", Static).update(Text(f"{git.head.short}  {git.head.subject}"))
+        self.query_one("#version", Static).update(
+            Text(f"{git.head.short}  {printable(git.head.subject)}")
+        )
         if not self._checking:
             self._show_check(git, fetch, now)
         notices = home_notices(

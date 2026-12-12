@@ -41,7 +41,14 @@ from wcapi.admin.updates import (
     units_failed,
     units_finished,
 )
-from wcapi.admin.widgets import API_PAUSE, SYNC_PAUSE, ConfirmDialog, ResultPanel, StepList
+from wcapi.admin.widgets import (
+    API_PAUSE,
+    SYNC_PAUSE,
+    ConfirmDialog,
+    ResultPanel,
+    StepList,
+    printable,
+)
 
 Mode = Literal["offer", "watch", "rollback"]
 
@@ -125,7 +132,10 @@ class UpdateScreen(Screen[None]):
         changes = self.query_one("#update-changes", Static)
         if pending:
             noun = "1 change" if len(pending) == 1 else f"{len(pending)} changes"
-            lines = [f"{noun} on GitHub", *(f"  • {commit.subject}" for commit in pending)]
+            lines = [
+                f"{noun} on GitHub",
+                *(f"  • {printable(commit.subject)}" for commit in pending),
+            ]
             changes.update(Text("\n".join(lines)))
         changes.display = bool(pending)
 
@@ -133,13 +143,15 @@ class UpdateScreen(Screen[None]):
         service_line = self.query_one("#update-service-files", Static)
         if services:
             noun = "a service file" if len(services) == 1 else "service files"
-            service_line.update(Text(f"This update also changes {noun}: {', '.join(services)}"))
+            service_line.update(
+                Text(f"This update also changes {noun}: {printable(', '.join(services))}")
+            )
         service_line.display = bool(services)
 
         manual = manual_steps(git.changed_paths)
         manual_lines = self.query_one("#update-manual", Static)
         if manual:
-            lines = ["Needs a one-time manual step", *(f"  {path}" for path in manual)]
+            lines = ["Needs a one-time manual step", *(f"  {printable(path)}" for path in manual)]
             manual_lines.update(Text("\n".join(lines)))
         manual_lines.display = bool(manual)
 
@@ -403,7 +415,7 @@ class UpdateScreen(Screen[None]):
     async def _show_log(self, since: datetime) -> tuple[str, ...]:
         """Show the job's journal behind "Show details"; return its last lines."""
         lines = await self.server.journal(LOG_UNITS, since=since, limit=LOG_LIMIT)
-        messages = tuple(line.message for line in lines)
+        messages = tuple(printable(line.message) for line in lines)
         self.query_one("#update-log", Static).update(Text("\n".join(messages)))
         return messages[-DETAIL_LINES:]
 

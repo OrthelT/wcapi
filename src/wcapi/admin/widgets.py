@@ -1,5 +1,6 @@
 """Widgets the screens share: a confirmation dialog, a step list and a result panel."""
 
+import unicodedata
 from collections.abc import Sequence
 
 from rich.text import Text
@@ -14,6 +15,26 @@ from wcapi.admin.updates import StepState
 
 API_PAUSE = "The API will be unavailable for about 2 seconds."
 SYNC_PAUSE = "Data pulls pause for a few seconds."
+
+_BIDI_OVERRIDES = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
+
+
+def printable(text: str) -> str:
+    """`text` that is safe to show: control characters (ESC, NUL, DEL, C1) and bidi overrides
+    become "\ufffd", a tab becomes four spaces, a newline stays. Use it on every untrusted
+    string before it reaches the screen; markup is a separate matter (`markup=False`)."""
+    out = []
+    for char in text:
+        if char == "\n":
+            out.append(char)
+        elif char == "\t":
+            out.append("    ")
+        elif unicodedata.category(char) == "Cc" or char in _BIDI_OVERRIDES:
+            out.append("\ufffd")
+        else:
+            out.append(char)
+    return "".join(out)
+
 
 STEP_SYMBOLS: dict[StepState, str] = {"waiting": "·", "running": "◐", "done": "✓", "failed": "✗"}
 
@@ -81,7 +102,7 @@ class ResultPanel(Vertical):
         details = self.query_one("#details", Collapsible)
         details.collapsed = True
         details.display = bool(result.details)
-        self.query_one("#details-text", Static).update(Text("\n".join(result.details)))
+        self.query_one("#details-text", Static).update(Text(printable("\n".join(result.details))))
         self._show_actions(actions)
 
     def show_working(self, text: str) -> None:
@@ -96,7 +117,7 @@ class ResultPanel(Vertical):
     def _show_sentence(self, text: str, kind: str) -> None:
         self.display = True
         result = self.query_one("#result", Static)
-        result.update(Text(text))
+        result.update(Text(printable(text)))
         result.remove_class("ok", "working", "failed").add_class(kind)
 
     def _show_actions(self, actions: Sequence[tuple[str, str]]) -> None:

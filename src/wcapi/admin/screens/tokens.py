@@ -20,7 +20,7 @@ from wcapi.admin.backend import API_UNIT, NotPermitted, Server, ServerError
 from wcapi.admin.health import HealthResult, apply_and_check, put_back
 from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.setup import NOT_PERMITTED
-from wcapi.admin.widgets import API_PAUSE, ConfirmDialog, ResultPanel
+from wcapi.admin.widgets import API_PAUSE, ConfirmDialog, ResultPanel, printable
 
 PUT_BACK = ("put-back", "Put back previous settings")
 FRESHNESS_ONLY = "freshness only"
@@ -108,7 +108,7 @@ class TokenReveal(ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="token-reveal") as box:
             box.border_title = "New token"
-            yield Static(Text(f"Token for {self.username}"), classes="muted")
+            yield Static(Text(f"Token for {printable(self.username)}"), classes="muted")
             yield Static(Text(self._token), id="token-value", markup=False)
             yield Static("This is shown once.", markup=False)
             yield Static(
@@ -182,7 +182,7 @@ class TokensScreen(Screen[None]):
         for user in users:
             marks = ["✓" if feature in user.features else "" for feature in tokens.FEATURES]
             note = "" if user.features else FRESHNESS_ONLY
-            table.add_row(Text(user.username), *marks, note, key=user.username)
+            table.add_row(Text(printable(user.username)), *marks, note, key=user.username)
         self.query_one("#token-count", Static).update(f"{len(users)} issued")
 
     def _selected(self) -> str | None:
@@ -250,7 +250,9 @@ class TokensScreen(Screen[None]):
                     lambda: tokens.replace(self.server.api_env, name), name, issues_token=True
                 )
 
-        question = f"Replace the token for {name}? The old token stops working. " + API_PAUSE
+        question = (
+            f"Replace the token for {printable(name)}? The old token stops working. " + API_PAUSE
+        )
         self.app.push_screen(ConfirmDialog(question, yes="Replace"), confirmed)
 
     def action_revoke(self) -> None:
@@ -264,7 +266,7 @@ class TokensScreen(Screen[None]):
                     lambda: tokens.revoke(self.server.api_env, name), name, issues_token=False
                 )
 
-        question = f"Revoke the token for {name}? " + API_PAUSE
+        question = f"Revoke the token for {printable(name)}? " + API_PAUSE
         self.app.push_screen(ConfirmDialog(question, yes="Revoke"), confirmed)
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
