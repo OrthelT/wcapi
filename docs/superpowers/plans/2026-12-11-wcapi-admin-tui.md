@@ -639,9 +639,9 @@ def tool_changed(changed_paths) -> bool
   | apply failed since the job; a service restarted | done, done, done, failed |
   | apply succeeded since the job | done, done, done, done |
 
-  `home_notices`, in this order (the latest job is whichever of update/rollback has the later `finished_at`):
+  `home_notices`, in this order. The latest job is whichever of update/rollback has the later `finished_at`; a unit with no `finished_at` does not count. An earlier failed job followed by a later successful one produces no notice from rules 2–4:
   1. update, rollback or apply is `activating` → `Notice("An update is in progress.", "watch")`, and rules 2–4 are skipped.
-  2. update, rollback or apply is `failed` or has `result != "success"` → `Notice("The last update failed.", "rollback" if git.has_previous else None)`.
+  2. the latest job is `failed` or has `result != "success"`; or apply is `failed` or has `result != "success"` and has no `finished_at`, or there is no latest job, or apply's `finished_at` is at or after the latest job's → `Notice("The last update failed.", "rollback" if git.has_previous else None)`.
   3. the latest job succeeded and apply has no `finished_at` at or after it → `Notice("The last update did not finish.", "rollback" if git.has_previous else None)`.
   4. apply succeeded after the latest job, but the API or the data sync has `active_since` earlier than the job's `finished_at` → `Notice("The services are still running the older version.", "restart")`.
   5. `git.pending` → `"1 change is ready to install"` / `"N changes are ready to install"`, action `"update"`.
@@ -741,6 +741,19 @@ def test_update_notices():
     assert notices(update=done(-600), apply=done(-590), api=up(-590), sync=OLD) == [
         Notice("The services are still running the older version.", "restart")
     ]
+
+
+def test_only_the_latest_job_counts():
+    # A failed update stays "failed" in systemd after a successful put-back. Do not report it.
+    good_put_back = dict(rollback=done(-300), apply=done(-290), api=up(-290), sync=up(-290))
+    assert notices(update=failed(-600), **good_put_back) == []
+    assert notices(update=failed(-600), rollback=failed(-300)) == [
+        Notice("The last update failed.", "rollback")
+    ]
+    assert notices(update=done(-600), apply=failed(-590)) == [
+        Notice("The last update failed.", "rollback")
+    ]
+    assert notices(update=done(-900), apply=failed(-890), **good_put_back) == []
 
 
 def test_pending_and_stale_sync_notices():
