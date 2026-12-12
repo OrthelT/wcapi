@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 
 from textual.widgets import Button
@@ -6,6 +7,7 @@ from admin_util import settle, text_of
 from wcapi.admin.app import AdminApp
 from wcapi.admin.backend import API_UNIT, SYNC_UNIT, ServerError
 from wcapi.admin.health import HealthResult
+from wcapi.admin.screens.home import HomeScreen
 from wcapi.admin.screens.restart import RestartScreen
 from wcapi.admin.screens.setup import SetupScreen
 from wcapi.admin.sim import SimServer
@@ -136,3 +138,34 @@ async def test_home_menu_opens_restart(tmp_path: Path):
         await pilot.press("down", "enter")
         await pilot.pause()
         assert isinstance(app.screen, RestartScreen)
+
+
+async def test_escape_does_nothing_while_a_restart_runs(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    release = asyncio.Event()
+    real_restart = sim.restart
+
+    async def slow_restart(units):
+        await release.wait()
+        await real_restart(units)
+
+    sim.restart = slow_restart  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test() as pilot:
+        await settle(pilot)
+        await pilot.press("down", "enter")  # Home -> Restart
+        await pilot.pause()
+        await pilot.press("enter")  # API
+        await pilot.pause()
+        await pilot.click("#confirm-yes")
+        await pilot.pause()
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, RestartScreen)
+        assert text_of(app, "#result") == "Restarting…"
+        release.set()
+        await settle(pilot)
+        assert "The API is running and answering." in text_of(app, "#result")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert isinstance(app.screen, HomeScreen)

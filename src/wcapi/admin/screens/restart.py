@@ -27,11 +27,16 @@ CHOICES = {
 
 
 class RestartScreen(Screen[None]):
-    BINDINGS = [Binding("escape", "app.pop_screen", "back")]
+    BINDINGS = [Binding("escape", "back", "back")]
 
     def __init__(self) -> None:
         super().__init__()
         self._busy = False
+
+    def action_back(self) -> None:
+        # Leaving would hide the result of a restart that may have left a service stopped.
+        if not self._busy:
+            self.app.pop_screen()
 
     @property
     def server(self) -> Server:
@@ -56,6 +61,7 @@ class RestartScreen(Screen[None]):
 
         def confirmed(yes: bool | None) -> None:
             if yes:
+                self._busy = True  # before the worker starts, so Esc is a no-op from now on
                 self._restart(units)
 
         self.app.push_screen(ConfirmDialog(question, yes="Restart"), confirmed)
@@ -63,7 +69,6 @@ class RestartScreen(Screen[None]):
     @work(group="restart", exclusive=True)
     async def _restart(self, units: list[str]) -> None:
         panel = self.query_one(ResultPanel)
-        self._busy = True
         panel.show_working("Restarting…")
         try:
             result = await restart_and_check(self.server, units)
