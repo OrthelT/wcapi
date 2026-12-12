@@ -263,7 +263,7 @@ class SimServer:
             self._fetched_at = START - timedelta(minutes=11)
             finished = START - timedelta(minutes=10)
             began = finished - timedelta(seconds=11)
-            self._units[UPDATE_UNIT] = UnitState("inactive", "success", began, finished)
+            self._units[UPDATE_UNIT] = UnitState("inactive", "success", None, finished)
             head = self._history[self._head]
             seed += [
                 (began, UPDATE_UNIT, f"Starting {UPDATE_UNIT} - {DESCRIPTIONS[UPDATE_UNIT]}...", 6),
@@ -298,7 +298,9 @@ class SimServer:
         self._units[unit] = replace(self._units.get(unit, _NEVER_RAN), **changes)
 
     def _begin(self, unit: str) -> None:
-        self._set(unit, active_state="activating", result="success", active_since=self._stamp())
+        """A one-shot unit starts. Like systemd, it never gets an ActiveEnterTimestamp:
+        `active_since` stays None and `finished_at` is its only timestamp."""
+        self._set(unit, active_state="activating", result="success", active_since=None)
         self.log(unit, f"Starting {unit} - {DESCRIPTIONS[unit]}...")
 
     def _finish(self, unit: str, ok: bool) -> None:

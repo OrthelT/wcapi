@@ -8,6 +8,7 @@ from wcapi.admin.backend import (
     API_UNIT,
     APPLY_UNIT,
     FETCH_UNIT,
+    ROLLBACK_UNIT,
     SYNC_UNIT,
     UPDATE_UNIT,
     LogLine,
@@ -80,6 +81,35 @@ async def test_update_runs_apply_and_restarts_services(tmp_path: Path):
     assert git.head == target and git.has_previous
     after = (await sim.unit(API_UNIT)).active_since
     assert before and after and after > before
+
+
+async def test_one_shot_units_never_set_active_since(tmp_path: Path):
+    # Like systemd: a Type=oneshot unit has no ActiveEnterTimestamp, only InactiveEnterTimestamp.
+    one_shots = (FETCH_UNIT, UPDATE_UNIT, ROLLBACK_UNIT, APPLY_UNIT)
+    sim = SimServer(tmp_path)
+    await sim.start(FETCH_UNIT)
+    assert (await sim.unit(FETCH_UNIT)).active_since is None
+    await sim.sleep(2)
+    await sim.start(UPDATE_UNIT)
+    await sim.sleep(12)
+    assert (await sim.unit(APPLY_UNIT)).active_state == "activating"
+    assert (await sim.unit(APPLY_UNIT)).active_since is None
+    await sim.sleep(5)
+    await sim.start(ROLLBACK_UNIT)
+    await sim.sleep(30)
+    for unit in one_shots:
+        state = await sim.unit(unit)
+        assert state.active_since is None, unit
+        assert state.finished_at is not None, unit
+    failed = SimServer(tmp_path / "failed", Scenario(fail_step="download"))
+    await failed.start(FETCH_UNIT)
+    await failed.sleep(2)
+    await failed.start(UPDATE_UNIT)
+    await failed.sleep(5)
+    state = await failed.unit(UPDATE_UNIT)
+    assert (state.active_state, state.result, state.active_since) == ("failed", "exit-code", None)
+    interrupted = SimServer(tmp_path / "interrupted", SCENARIOS["interrupted"])
+    assert (await interrupted.unit(UPDATE_UNIT)).active_since is None
 
 
 async def test_failed_packages_step_leaves_apply_untouched(tmp_path: Path):
