@@ -1,0 +1,109 @@
+from pathlib import Path
+
+import pytest
+from textual.widgets import OptionList
+
+from admin_util import settle, text_of
+from wcapi.admin.app import AdminApp, crash_report, main, preload
+from wcapi.admin.screens.home import HomeScreen
+from wcapi.admin.screens.setup import SetupScreen
+from wcapi.admin.sim import SCENARIOS, Scenario, SimServer
+
+
+async def test_home_shows_status_version_and_pending_changes(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+        assert app.theme == "ansi-dark"
+        assert "running" in text_of(app, "#api-status")
+        assert "up 3h 12m" in text_of(app, "#api-status")
+        assert "last pull 2 min ago" in text_of(app, "#sync-status")
+        assert text_of(app, "#version").startswith("a81d251")
+        assert "2 changes on GitHub" in text_of(app, "#version-check")
+        assert "2 changes are ready to install" in text_of(app, "#notices")
+        assert sim.started == ["wcapi-fetch.service"]
+
+
+async def test_home_fits_80x24_and_survives_a_small_window(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        menu = app.screen.query_one("#menu")
+        assert menu.region.bottom <= 23 and menu.region.height >= 5  # all five entries visible
+        await pilot.resize_terminal(50, 12)
+        await pilot.pause()
+        assert text_of(app, "#too-small") == "Make this window larger."
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause()
+        assert not app.screen.query("#too-small")
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected"),
+    [
+        (Scenario(stale_session=True), "Disconnect and reconnect to finish setup."),
+        (Scenario(missing="settings"), "/etc/wcapi"),
+        (Scenario(not_permitted=True), "may not manage the services"),
+    ],
+)
+async def test_setup_problems_show_the_setup_screen(tmp_path: Path, scenario, expected):
+    app = AdminApp(SimServer(tmp_path, scenario))
+    async with app.run_test() as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, SetupScreen)
+        assert expected in text_of(app, "#setup-message")
+
+
+async def test_stale_sync_and_interrupted_update_notices(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path, SCENARIOS["sync-stale"]))
+    async with app.run_test() as pilot:
+        await settle(pilot)
+        assert "has not pulled successfully for 23 minutes" in text_of(app, "#notices")
+    app = AdminApp(SimServer(tmp_path / "b", SCENARIOS["interrupted"]))
+    async with app.run_test() as pilot:
+        await settle(pilot)
+        assert "The last update did not finish." in text_of(app, "#notices")
+        menu = app.screen.query_one("#menu", OptionList)
+        assert menu.get_option_at_index(0).id == "notice-rollback"
+
+
+def test_crash_report_and_preload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    path = crash_report("Traceback: boom")
+    assert path == tmp_path / ".cache/wcapi-admin/last-error.txt"
+    assert path.read_text() == "Traceback: boom"
+    preload()
+    import sys
+
+    assert "wcapi.admin.screens.home" in sys.modules
+
+
+def test_main_rejects_an_unknown_scenario(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit):
+        main(["--scenario", "nope"])
+
+
+def test_preload_prints_nothing(capsys: pytest.CaptureFixture[str]):
+    import sys
+
+    preload()
+    assert capsys.readouterr() == ("", "")
+    assert "textual._sleep" not in sys.modules  # it runs a timing benchmark when imported
+
+
+def test_a_crash_is_saved_not_printed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    async def boom(self: HomeScreen) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(HomeScreen, "_refresh", boom)
+    app = AdminApp(SimServer(tmp_path / "sim"))
+    app.run(headless=True, size=(80, 24))
+    assert app.return_code == 1
+    assert app.crash_path is not None and "RuntimeError: boom" in app.crash_path.read_text()
+    assert "Traceback" not in capsys.readouterr().err

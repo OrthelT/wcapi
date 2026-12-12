@@ -1,0 +1,129 @@
+/* wcapi-admin. Colors come from the terminal's own palette (theme ansi-dark). */
+
+Screen {
+    align-horizontal: center;
+    background: $background;
+}
+
+.frame {
+    width: 100%;
+    max-width: 100;
+    height: auto;
+    max-height: 100%;
+    border: round $primary;
+    border-title-color: $foreground;
+    border-title-style: bold;
+    border-subtitle-color: $text-muted;
+    padding: 1 2;
+    overflow-y: auto;
+    scrollbar-size-vertical: 1;
+}
+
+.-short .frame {
+    padding: 0 2;
+}
+
+.-short #notices,
+.-short #menu {
+    margin-top: 0;
+}
+
+.row {
+    height: auto;
+}
+
+.label {
+    width: 12;
+    text-style: bold;
+}
+
+.status {
+    width: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.tech,
+.muted {
+    color: $text-muted;
+    text-style: dim;
+}
+
+.tech {
+    width: auto;
+    padding-left: 1;
+}
+
+#version,
+#version-check {
+    width: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#notices {
+    color: $warning;
+    margin-top: 1;
+}
+
+#menu {
+    height: auto;
+    margin-top: 1;
+    border: none;
+    padding: 0;
+    background: transparent;
+}
+
+#menu:focus {
+    border: none;
+    background-tint: transparent;
+}
+
+#menu > .option-list--option {
+    padding: 0 1;
+}
+
+#menu > .option-list--option-highlighted {
+    color: $foreground;
+    background: transparent;
+    text-style: none;
+}
+
+#menu:focus > .option-list--option-highlighted {
+    color: $accent;
+    text-style: bold reverse;
+}
+
+#menu > .option-list--option-hover {
+    background: transparent;
+    text-style: underline;
+}
+
+.ok {
+    color: $success;
+}
+
+.working {
+    color: $warning;
+}
+
+.failed,
+.error-line {
+    color: $error;
+}
+
+.stopped {
+    color: $text-muted;
+}
+
+#setup-message {
+    margin-bottom: 1;
+}
+
+TooSmallScreen {
+    align: center middle;
+}
+
+#too-small {
+    width: auto;
+}

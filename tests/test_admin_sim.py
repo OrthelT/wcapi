@@ -113,3 +113,17 @@ async def test_sleep_is_instant_unless_realtime(tmp_path: Path):
     start = sim.now()
     await sim.sleep(3600)
     assert sim.now() - start == timedelta(hours=1)
+
+
+async def test_realtime_catch_up_keeps_event_times_and_order(tmp_path: Path):
+    sim = SimServer(tmp_path, realtime=True)
+    t0 = sim.now()
+    await sim.start(UPDATE_UNIT)
+    sim._wall_origin -= 600  # the wall clock moves on 10 minutes before anyone looks
+    sim.now()
+    # download 3 s + packages 8 s, then wcapi-apply 3 s, then the services start
+    assert (await sim.unit(UPDATE_UNIT)).finished_at == t0 + timedelta(seconds=11)
+    assert (await sim.unit(APPLY_UNIT)).finished_at == t0 + timedelta(seconds=14)
+    assert (await sim.unit(API_UNIT)).active_since == t0 + timedelta(seconds=14)
+    times = [line.at for line in await sim.journal([UPDATE_UNIT, APPLY_UNIT, API_UNIT, SYNC_UNIT])]
+    assert times == sorted(times)

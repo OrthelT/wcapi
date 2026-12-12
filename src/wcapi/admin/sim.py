@@ -191,9 +191,14 @@ class SimServer:
         at = self._clock + timedelta(seconds=seconds)
         heapq.heappush(self._events, (at, next(self._seq), callback))
 
+    def _stamp(self) -> datetime:
+        """The simulated time, without catching up. Event callbacks use this: catching up
+        inside one would run later events first and stamp this one with the wall time."""
+        return self._clock.replace(microsecond=0)
+
     def now(self) -> datetime:
         self._catch_up()
-        return self._clock.replace(microsecond=0)
+        return self._stamp()
 
     async def sleep(self, seconds: float) -> None:
         if self.realtime:
@@ -293,15 +298,15 @@ class SimServer:
         self._units[unit] = replace(self._units.get(unit, _NEVER_RAN), **changes)
 
     def _begin(self, unit: str) -> None:
-        self._set(unit, active_state="activating", result="success", active_since=self.now())
+        self._set(unit, active_state="activating", result="success", active_since=self._stamp())
         self.log(unit, f"Starting {unit} - {DESCRIPTIONS[unit]}...")
 
     def _finish(self, unit: str, ok: bool) -> None:
         if ok:
-            self._set(unit, active_state="inactive", result="success", finished_at=self.now())
+            self._set(unit, active_state="inactive", result="success", finished_at=self._stamp())
             self.log(unit, f"Finished {unit} - {DESCRIPTIONS[unit]}.")
         else:
-            self._set(unit, active_state="failed", result="exit-code", finished_at=self.now())
+            self._set(unit, active_state="failed", result="exit-code", finished_at=self._stamp())
             self.log(unit, f"{unit}: Main process exited, code=exited, status=1/FAILURE", 4)
             self.log(unit, f"{unit}: Failed with result 'exit-code'.", 4)
             self.log(unit, f"Failed to start {unit} - {DESCRIPTIONS[unit]}.", 3)
@@ -322,7 +327,7 @@ class SimServer:
         """A service process starts now."""
         self._generation[unit] += 1
         generation = self._generation[unit]
-        self._set(unit, active_state="active", result="success", active_since=self.now())
+        self._set(unit, active_state="active", result="success", active_since=self._stamp())
         self.log(unit, f"Started {unit} - {DESCRIPTIONS[unit]}.")
         if unit == API_UNIT:
             self._api_version = self._head
@@ -345,7 +350,7 @@ class SimServer:
         if not self._current(API_UNIT, generation):
             return
         self.log(API_UNIT, STARTUP_FAILED)
-        self._set(API_UNIT, active_state="failed", result="exit-code", finished_at=self.now())
+        self._set(API_UNIT, active_state="failed", result="exit-code", finished_at=self._stamp())
         self.log(API_UNIT, f"{API_UNIT}: Failed with result 'exit-code'.", 4)
 
     def _schedule_pull(self, unit: str, generation: int, delay: float) -> None:
@@ -361,7 +366,7 @@ class SimServer:
             self._history += self._upstream_commits()
             self._upstream_known = True
         self._remote = len(self._history) - 1
-        self._fetched_at = self.now()
+        self._fetched_at = self._stamp()
         head, remote = self._history[self._head], self._history[self._remote]
         if remote != head:
             self.log(FETCH_UNIT, f"   {head.short}..{remote.short}  main       -> origin/main")

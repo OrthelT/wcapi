@@ -11,6 +11,7 @@ dependencies = [
     "pyturso>=0.6.0",
     # pyturso 0.8.1 aioturso dialect only works with 2.0.45 (missing `has_stop` on 2.0.46+)
     "sqlalchemy[asyncio]==2.0.45",
+    "textual>=8.2,<9",
     "uvicorn>=0.34",
 ]
 
@@ -25,6 +26,7 @@ dev = [
 ]
 
 [project.scripts]
+wcapi-admin = "wcapi.admin.app:run"
 wcapi-sync = "wcapi.sync.main:run"
 wcapi-token = "wcapi.tokens:run"
 
