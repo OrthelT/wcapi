@@ -1,0 +1,107 @@
+from pathlib import Path
+
+import pytest
+
+from wcapi import envfile, tokens
+from wcapi.admin import settings
+from wcapi.admin.backend import API_UNIT, SYNC_UNIT
+from wcapi.admin.sim import SimServer
+
+
+@pytest.fixture
+def sim(tmp_path: Path) -> SimServer:
+    return SimServer(tmp_path)
+
+
+def test_load_defaults(sim: SimServer):
+    view = settings.load(sim.api_env, sim.sync_env)
+    assert view == settings.SettingsView(5, "libsql://wcmkt-demo.turso.io", True, True, ())
+
+
+@pytest.mark.parametrize("text", ["0", "1441", "2.5", "five", "", "-3"])
+def test_parse_interval_rejects(text: str):
+    with pytest.raises(settings.SettingsError, match="1 to 1440"):
+        settings.parse_interval(text)
+
+
+def test_parse_interval_accepts_bounds():
+    assert settings.parse_interval(" 1 ") == 1 and settings.parse_interval("1440") == 1440
+
+
+def test_parse_origins():
+    assert settings.parse_origins("https://a.example, https://b.example:8443") == (
+        "https://a.example",
+        "https://b.example:8443",
+    )
+    for bad in ["", "http://a.example", "https://a.example/path", "a.example", "https://"]:
+        with pytest.raises(settings.SettingsError, match="https://example.com"):
+            settings.parse_origins(bad)
+
+
+def test_edits_lists_only_what_changed(sim: SimServer):
+    view = settings.load(sim.api_env, sim.sync_env)
+    assert (
+        settings.edits(
+            view,
+            sim.api_env,
+            sim.sync_env,
+            interval=5,
+            any_origin=True,
+            origins=(),
+            credential=None,
+        )
+        == []
+    )
+    changed = settings.edits(
+        view,
+        sim.api_env,
+        sim.sync_env,
+        interval=10,
+        any_origin=False,
+        origins=("https://a.example",),
+        credential="new-secret",
+    )
+    assert [(e.path, e.key, e.unit) for e in changed] == [
+        (sim.sync_env, "WCAPI_SYNC_INTERVAL_MINUTES", SYNC_UNIT),
+        (sim.sync_env, "WCAPI_TURSO_AUTH_TOKEN", SYNC_UNIT),
+        (sim.api_env, "WCAPI_CORS_ALLOW_ORIGINS", API_UNIT),
+    ]
+    assert changed[2].value == '["https://a.example"]'
+    assert "new-secret" not in repr(changed)
+
+
+def test_write_rereads_the_file_so_a_new_token_survives(sim: SimServer):
+    view = settings.load(sim.api_env, sim.sync_env)  # the screen opens
+    tokens.add(sim.api_env, "issued-meanwhile", ["MARKETS"])  # another session
+    settings.write(
+        settings.edits(
+            view,
+            sim.api_env,
+            sim.sync_env,
+            interval=5,
+            any_origin=False,
+            origins=("https://a.example",),
+            credential=None,
+        )
+    )
+    assert "issued-meanwhile" in [u.username for u in tokens.users(sim.api_env)]
+    lines = envfile.read_lines(sim.api_env)
+    assert envfile.get_value(lines, "WCAPI_CORS_ALLOW_ORIGINS") == '["https://a.example"]'
+
+
+def test_write_keeps_turso_url_and_replaces_credential(sim: SimServer):
+    view = settings.load(sim.api_env, sim.sync_env)
+    settings.write(
+        settings.edits(
+            view,
+            sim.api_env,
+            sim.sync_env,
+            interval=5,
+            any_origin=True,
+            origins=(),
+            credential="new-secret",
+        )
+    )
+    lines = envfile.read_lines(sim.sync_env)
+    assert envfile.get_value(lines, "WCAPI_TURSO_AUTH_TOKEN") == "new-secret"
+    assert envfile.get_value(lines, "WCAPI_TURSO_URL") == "libsql://wcmkt-demo.turso.io"
