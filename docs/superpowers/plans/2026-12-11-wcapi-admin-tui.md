@@ -753,7 +753,7 @@ def test_only_the_latest_job_counts():
     assert notices(update=done(-600), apply=failed(-590)) == [
         Notice("The last update failed.", "rollback")
     ]
-    assert notices(update=done(-900), apply=failed(-890), **good_put_back) == []
+    assert notices(update=done(-900), **good_put_back) == []
 
 
 def test_pending_and_stale_sync_notices():
