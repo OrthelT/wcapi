@@ -123,3 +123,43 @@ def test_parse_credential_rejects_interior_whitespace(text: str):
         settings.parse_credential(text)
     assert str(info.value) == "The credential can't contain spaces or line breaks."
     assert "abc" not in str(info.value)
+
+
+def test_load_forgiving_matches_load_when_nothing_is_wrong(sim: SimServer):
+    view, bad = settings.load_forgiving(sim.api_env, sim.sync_env)
+    assert view == settings.load(sim.api_env, sim.sync_env) and bad == ()
+
+
+def test_load_forgiving_uses_defaults_for_unreadable_values(sim: SimServer):
+    envfile.write_lines(
+        sim.sync_env,
+        envfile.set_value(envfile.read_lines(sim.sync_env), "WCAPI_SYNC_INTERVAL_MINUTES", "soon"),
+    )
+    envfile.write_lines(
+        sim.api_env,
+        envfile.set_value(envfile.read_lines(sim.api_env), "WCAPI_CORS_ALLOW_ORIGINS", "nope"),
+    )
+    with pytest.raises(settings.SettingsError):
+        settings.load(sim.api_env, sim.sync_env)
+    view, bad = settings.load_forgiving(sim.api_env, sim.sync_env)
+    assert bad == ("WCAPI_SYNC_INTERVAL_MINUTES", "WCAPI_CORS_ALLOW_ORIGINS")
+    assert view.interval_minutes == 5 and view.any_origin and view.origins == ()
+    assert view.turso_url == "libsql://wcmkt-demo.turso.io" and view.credential_set
+
+
+def test_edits_force_writes_a_key_even_when_the_value_is_unchanged(sim: SimServer):
+    view, _ = settings.load_forgiving(sim.api_env, sim.sync_env)
+    forced = settings.edits(
+        view,
+        sim.api_env,
+        sim.sync_env,
+        interval=5,
+        any_origin=True,
+        origins=(),
+        credential=None,
+        force=("WCAPI_SYNC_INTERVAL_MINUTES", "WCAPI_CORS_ALLOW_ORIGINS"),
+    )
+    assert [(e.key, e.value, e.unit) for e in forced] == [
+        ("WCAPI_SYNC_INTERVAL_MINUTES", "5", SYNC_UNIT),
+        ("WCAPI_CORS_ALLOW_ORIGINS", '["*"]', API_UNIT),
+    ]

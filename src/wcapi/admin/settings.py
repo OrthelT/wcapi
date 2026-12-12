@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,14 +45,17 @@ def _read_origins(raw: str | None) -> tuple[bool, tuple[str, ...]]:
     return False, tuple(parsed)
 
 
+def _read_interval(raw: str | None) -> float:
+    try:
+        return float(raw) if raw else DEFAULT_INTERVAL_MINUTES
+    except ValueError:
+        raise SettingsError(f"{INTERVAL_KEY} is not a number.") from None
+
+
 def load(api_env: Path, sync_env: Path) -> SettingsView:
     api = envfile.read_lines(api_env)
     sync = envfile.read_lines(sync_env)
-    raw_interval = envfile.get_value(sync, INTERVAL_KEY)
-    try:
-        interval = float(raw_interval) if raw_interval else DEFAULT_INTERVAL_MINUTES
-    except ValueError:
-        raise SettingsError(f"{INTERVAL_KEY} is not a number.") from None
+    interval = _read_interval(envfile.get_value(sync, INTERVAL_KEY))
     any_origin, origins = _read_origins(envfile.get_value(api, ORIGINS_KEY))
     return SettingsView(
         interval_minutes=interval,
@@ -61,6 +64,32 @@ def load(api_env: Path, sync_env: Path) -> SettingsView:
         any_origin=any_origin,
         origins=origins,
     )
+
+
+def load_forgiving(api_env: Path, sync_env: Path) -> tuple[SettingsView, tuple[str, ...]]:
+    """Like `load`, but an unreadable value gets its default (every 5 minutes, any website)
+    and its key is returned, so the owner can repair it on the Settings screen."""
+    api = envfile.read_lines(api_env)
+    sync = envfile.read_lines(sync_env)
+    bad: list[str] = []
+    try:
+        interval = _read_interval(envfile.get_value(sync, INTERVAL_KEY))
+    except SettingsError:
+        interval = float(DEFAULT_INTERVAL_MINUTES)
+        bad.append(INTERVAL_KEY)
+    try:
+        any_origin, origins = _read_origins(envfile.get_value(api, ORIGINS_KEY))
+    except SettingsError:
+        any_origin, origins = True, ()
+        bad.append(ORIGINS_KEY)
+    view = SettingsView(
+        interval_minutes=interval,
+        turso_url=envfile.get_value(sync, URL_KEY) or "",
+        credential_set=bool(envfile.get_value(sync, CREDENTIAL_KEY)),
+        any_origin=any_origin,
+        origins=origins,
+    )
+    return view, tuple(bad)
 
 
 def parse_interval(text: str) -> int:
@@ -107,14 +136,20 @@ def edits(
     any_origin: bool,
     origins: tuple[str, ...],
     credential: str | None,
+    force: Collection[str] = (),
 ) -> list[Edit]:
-    """Only what differs from `view`, in the order interval, credential, origins."""
+    """Only what differs from `view` (plus the keys in `force`), in the order interval,
+    credential, origins."""
     result: list[Edit] = []
-    if interval != view.interval_minutes:
+    if interval != view.interval_minutes or INTERVAL_KEY in force:
         result.append(Edit(sync_env, INTERVAL_KEY, str(interval), SYNC_UNIT))
     if credential is not None:
         result.append(Edit(sync_env, CREDENTIAL_KEY, credential, SYNC_UNIT))
-    if any_origin != view.any_origin or (not any_origin and origins != view.origins):
+    if (
+        any_origin != view.any_origin
+        or (not any_origin and origins != view.origins)
+        or ORIGINS_KEY in force
+    ):
         value = ["*"] if any_origin else list(origins)
         result.append(
             Edit(api_env, ORIGINS_KEY, json.dumps(value, separators=(",", ":")), API_UNIT)

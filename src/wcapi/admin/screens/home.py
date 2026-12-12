@@ -29,6 +29,7 @@ from wcapi.admin.backend import (
 from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.logs import LogsScreen
 from wcapi.admin.screens.restart import RestartScreen
+from wcapi.admin.screens.settings import SettingsScreen
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.screens.tokens import TokensScreen
 from wcapi.admin.screens.update import UpdateScreen
@@ -335,8 +336,8 @@ class HomeScreen(Screen[None]):
                 self.app.push_screen(UpdateScreen("watch"))
             case "notice-rollback":
                 self.app.push_screen(UpdateScreen("rollback"))
-            case _:
-                self.notify("Not built yet")
+            case "settings":
+                self.app.push_screen(SettingsScreen())
 
     def action_refresh(self) -> None:
         if self._opened:

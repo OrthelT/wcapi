@@ -300,3 +300,79 @@ TokenReveal {
 .-short #log-notice {
     margin-top: 0;
 }
+
+.unit {
+    width: auto;
+    padding-left: 1;
+    color: $text-muted;
+}
+
+#interval {
+    width: 8;
+}
+
+#credential-state {
+    width: auto;
+    padding-right: 2;
+}
+
+#credential,
+#origins {
+    width: 1fr;
+}
+
+#origins-mode {
+    width: 1fr;
+    height: auto;
+    border: none;
+    padding: 0;
+    background: transparent;
+}
+
+#turso-url {
+    width: 1fr;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#settings-error {
+    margin-top: 1;
+}
+
+#settings-buttons {
+    height: auto;
+    margin-top: 1;
+}
+
+#settings-buttons Button {
+    margin-right: 1;
+}
+
+.-short #settings-error,
+.-short #settings-buttons {
+    margin-top: 0;
+}
+
+#credential-replace,
+#settings-save,
+#settings-back {
+    height: 1;
+    min-width: 12;
+}
+
+#credential-replace.-active,
+#credential-replace:focus,
+#credential-replace:hover,
+#settings-save.-active,
+#settings-save:focus,
+#settings-save:hover,
+#settings-back.-active,
+#settings-back:focus,
+#settings-back:hover {
+    height: 1;
+    border: none !important;
+}
+
+.label.wide {
+    width: 18;
+}
