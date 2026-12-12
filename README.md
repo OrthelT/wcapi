@@ -160,6 +160,50 @@ These rules match the wcmkts_new app:
   `readiness_pct: null`; the API never invents a default.
 - `readiness_pct`: `fits_on_mkt` as a percent of `target`, capped at 100.
 
+## MCP server
+
+The API also exposes a stateless Streamable HTTP [Model Context Protocol](https://modelcontextprotocol.io/)
+endpoint at `/mcp`. It uses the same bearer tokens and feature gates (`MARKETS`, `DOCTRINES`) as
+the REST API—no separate token or service is needed.
+
+| Tool | Feature | Purpose |
+|---|---|---|
+| `get_freshness` | any | Upstream refresh timestamps for each served table |
+| `search_market_items` | `MARKETS` | Search market stats by name, category or group (sorted, bounded) |
+| `get_market_item` | `MARKETS` | One item's market stats with Jita comparison and markup % |
+| `get_order_book` | `MARKETS` | Top open sell and/or buy orders for one item |
+| `get_market_history` | `MARKETS` | Daily price and volume history plus summary statistics |
+| `get_watchlist` | `MARKETS` | Filtered list of watched market items |
+| `get_low_stock_items` | `MARKETS` | Actively traded items with low days of supply remaining |
+| `get_market_movers` | `MARKETS` | Unusual price changes or volume surges vs. a baseline window |
+| `price_items` | `MARKETS` | Batch-price a list of items locally vs. Jita with stock warnings |
+| `list_doctrines` | `DOCTRINES` | Doctrines and fit readiness (optional `only_below_target` filter) |
+| `get_doctrine` | `DOCTRINES` | One doctrine by ID or name, including item stock |
+| `get_fit` | `DOCTRINES` | One fit by ID or name, its items and the doctrines that use it |
+| `get_doctrine_gaps` | `DOCTRINES` | Fits below target ranked by readiness, with bottleneck items and units needed |
+| `get_doctrine_item_demand` | `DOCTRINES` | Deduplicated bottleneck item demand aggregated across understocked fits |
+| `get_item_doctrine_usage` | `DOCTRINES` | Reverse lookup of every doctrine and fit that uses an item |
+| `get_fit_cost` | `DOCTRINES` | Full fitted ship cost (hull + fittings), local vs. Jita |
+
+### Connecting an MCP client
+
+Example `.mcp.json` for Claude Code (replace the URL with `http://127.0.0.1:8000/mcp` for local
+development):
+
+```json
+{
+  "mcpServers": {
+    "wcapi": {
+      "type": "http",
+      "url": "https://api.wintercomarkets.space/mcp",
+      "headers": {
+        "Authorization": "Bearer <your token>"
+      }
+    }
+  }
+}
+```
+
 ## Settings
 
 Environment variables with the `WCAPI_` prefix, or a `.env` file. See `src/wcapi/config.py`.

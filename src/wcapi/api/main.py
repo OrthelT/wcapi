@@ -8,10 +8,12 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.routing import Route
 
 from wcapi.api.routers import doctrines, freshness, market
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
+from wcapi.mcp import create_mcp_app, create_mcp_server
 
 log = logging.getLogger("wcapi.api")
 
@@ -27,6 +29,7 @@ def check_database_exists(engine: AsyncEngine) -> None:
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
+    mcp = create_mcp_server()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -35,8 +38,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.state.sessionmaker = make_sessionmaker(engine)
         if not settings.api_tokens:
             log.warning("WCAPI_API_TOKENS is empty: every request will get 401")
-        yield
-        await engine.dispose()
+        try:
+            async with mcp.session_manager.run():
+                yield
+        finally:
+            await engine.dispose()
 
     app = FastAPI(
         title="wcapi",
@@ -53,15 +59,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.cors_allow_origins,
         allow_credentials=False,
-        allow_methods=["GET"],
-        allow_headers=["Authorization", "If-None-Match"],
-        expose_headers=["ETag"],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=[
+            "Authorization",
+            "If-None-Match",
+            "Content-Type",
+            "Accept",
+            "Mcp-Session-Id",
+            "Mcp-Protocol-Version",
+            "Last-Event-ID",
+        ],
+        expose_headers=["ETag", "Mcp-Session-Id"],
         max_age=600,
     )
     app.state.api_tokens = settings.api_tokens
     app.include_router(freshness.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
     app.include_router(doctrines.router, prefix="/api")
+    app.router.routes.append(
+        Route("/mcp", endpoint=create_mcp_app(mcp, app), methods=["GET", "POST", "DELETE"])
+    )
     return app
 
 
