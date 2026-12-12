@@ -1126,7 +1126,7 @@ async def test_step_list_symbols(tmp_path: Path):
 - Consumes: `tokens.users/add/set_features/replace/revoke/FEATURES/FEATURE_HELP/TokenError`, `apply_and_check`, `put_back`, `ConfirmDialog`, `ResultPanel`, `API_PAUSE`.
 - Produces:
   - `TokensScreen` — `#tokens` (`DataTable`, row key = username, columns `Name`, one per feature title-cased, and a last column showing `freshness only` for a user with no features), `#token-count` (`"3 issued"`), bindings `n` New, `enter` Change access, `p` Replace, `x` Revoke, `escape` Back, a `ResultPanel`.
-  - `TokenForm(ModalScreen[tuple[str, list[str]] | None])` — `__init__(self, *, username: str | None = None, features: frozenset[str] = frozenset())`. With a `username` the name field is read-only and the title is "Change access". Ids `#token-name`, one `Checkbox` per feature with id `#feature-<NAME>` and label `<Title>   <FEATURE_HELP>`, `#token-error`, `#token-save` (label "Create" or "Save"), `#token-cancel`. The line `"Neither box: /api/freshness only"` and `"Creating a token restarts the API (about 2 seconds)."` appear under the boxes. `#token-save` validates with `tokens.validate_username` and against existing names; a problem is shown in `#token-error` and the form stays open.
+  - `TokenForm(ModalScreen[tuple[str, list[str]] | None])` — `__init__(self, *, username: str | None = None, features: frozenset[str] = frozenset())`. With a `username` the name field is read-only and the title is "Change access". Ids `#token-name`, one `Checkbox` per feature with id `#feature-<NAME>` and label `<Title>`, each followed by a dim `Static` with id `#help-<NAME>` showing `FEATURE_HELP` (it wraps inside the form; none when there is no help text), `#token-error`, `#token-save` (label "Create" or "Save"), `#token-cancel`. The line `"Neither box: /api/freshness only"` and `"Creating a token restarts the API (about 2 seconds)."` appear under the boxes. `#token-save` validates with `tokens.validate_username` and against existing names; a problem is shown in `#token-error` and the form stays open.
   - `TokenReveal(ModalScreen[None])` — `__init__(self, username: str, token: str)`; ids `#token-value` (the token on one line, `markup=False`), `#token-copy` (calls `app.copy_to_clipboard(token)` and shows `"Copied, if your terminal allows it."`), `#token-done` (label "I have the token"). Text: `"This is shown once."` and `"To select it by hand, hold Shift (Option on a Mac) and drag across it."` Esc does not close it.
   - Flows: New and Replace run `apply_and_check(server, [api_env], [API_UNIT], write)` and show `TokenReveal` when the result is ok. Change access and Revoke do the same without the reveal. Replace confirms with `"Replace the token for <name>? The old token stops working. " + API_PAUSE`; Revoke with `"Revoke the token for <name>? " + API_PAUSE`. A failed health check shows the `ResultPanel` with action `("put-back", "Put back previous settings")`, which runs `put_back`.
 
@@ -1221,7 +1221,7 @@ async def test_form_follows_tokens_features(tmp_path: Path, monkeypatch: pytest.
         await pilot.press("n")
         await pilot.pause()
         assert app.screen.query("#feature-KILLS")
-        assert "MCP market tools" in str(app.screen.query_one("#feature-MARKETS", Checkbox).label)
+        assert "MCP market tools" in text_of(app, "#help-MARKETS")
 
 
 async def test_change_access_keeps_the_token(tmp_path: Path):
