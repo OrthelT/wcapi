@@ -7,19 +7,18 @@ production file) and leaves every other line as it was. Only the SHA-256 digest 
 
 import argparse
 import json
-import os
 import secrets
 import sys
-import tempfile
 from pathlib import Path
 
 from pydantic import ValidationError
 
+from wcapi import envfile
 from wcapi.api.auth import hash_token
 from wcapi.config import SHA256_HEX, ApiUser
 
 DEFAULT_ENV_FILE = Path("/etc/esi-api.env")
-PREFIX = "WCAPI_API_TOKENS="
+KEY = "WCAPI_API_TOKENS"
 # Feature names the routers check with `require_feature`.
 FEATURES = ("MARKETS", "DOCTRINES")
 
@@ -31,7 +30,7 @@ class TokenError(Exception):
 def load(path: Path) -> tuple[list[str], dict[str, ApiUser]]:
     """Return the file's lines and its parsed tokens."""
     try:
-        lines = path.read_text().splitlines()
+        lines = envfile.read_lines(path)
     except FileNotFoundError:
         hint = (
             " Run this on the API server, or pass --env-file .env on your workstation."
@@ -42,15 +41,14 @@ def load(path: Path) -> tuple[list[str], dict[str, ApiUser]]:
     except PermissionError:
         raise TokenError(f"Can't read {path}. Run with sudo.") from None
 
-    raw = next((line.removeprefix(PREFIX) for line in lines if line.startswith(PREFIX)), "")
-    raw = raw.strip().strip("'")  # python-dotenv allows quoting in a local .env
+    raw = envfile.get_value(lines, KEY) or ""  # python-dotenv allows quoting in a local .env
     if not raw:
         return lines, {}
     try:
         entries = json.loads(raw)
         tokens = {key: ApiUser.model_validate(value) for key, value in entries.items()}
     except (json.JSONDecodeError, AttributeError, ValidationError) as exc:
-        raise TokenError(f"{PREFIX.rstrip('=')} in {path} is not valid: {exc}") from None
+        raise TokenError(f"{KEY} in {path} is not valid: {exc}") from None
     for key, user in tokens.items():
         if not SHA256_HEX.fullmatch(key):
             raise TokenError(
@@ -70,26 +68,7 @@ def save(path: Path, lines: list[str], tokens: dict[str, ApiUser]) -> None:
         separators=(",", ":"),
         ensure_ascii=False,
     )
-    new_line = PREFIX + value
-    if any(line.startswith(PREFIX) for line in lines):
-        lines = [new_line if line.startswith(PREFIX) else line for line in lines]
-    else:
-        lines = [*lines, new_line]
-
-    # Write a temporary file beside the original and rename it over, so a crash never leaves
-    # a half-written settings file.
-    st = path.stat()
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
-    try:
-        with os.fdopen(fd, "w") as f:
-            f.write("\n".join(lines) + "\n")
-        os.chmod(tmp, st.st_mode & 0o777)
-        if (os.getuid(), os.getgid()) != (st.st_uid, st.st_gid):
-            os.chown(tmp, st.st_uid, st.st_gid)
-        os.replace(tmp, path)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
+    envfile.write_lines(path, envfile.set_value(lines, KEY, value))
 
 
 def add(path: Path, username: str, features: list[str]) -> str:
