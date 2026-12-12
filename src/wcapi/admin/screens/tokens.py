@@ -47,7 +47,10 @@ class TokenForm(ModalScreen[tuple[str, list[str]] | None]):
                     yield Static(help_text, id=f"help-{feature}", classes="help", markup=False)
             yield Static("Neither box: /api/freshness only", classes="muted", markup=False)
             yield Static(
-                "Creating a token restarts the API (about 2 seconds).",
+                "Saving restarts the API (about 2 seconds)."
+                if editing
+                else "Creating a token restarts the API (about 2 seconds).",
+                id="token-restart-note",
                 classes="muted",
                 markup=False,
             )
@@ -124,6 +127,9 @@ class TokenReveal(ModalScreen[None]):
             self.app.copy_to_clipboard(self._token)
             self.query_one("#token-copied", Static).update("Copied, if your terminal allows it.")
         elif event.button.id == "token-done":
+            if self.app.clipboard == self._token:
+                # Textual 8.2.8 has no public way to clear it, and Input paste reads it.
+                self.app._clipboard = ""
             self._token = ""
             self.dismiss(None)
 
@@ -224,7 +230,7 @@ class TokensScreen(Screen[None]):
             return
 
         def changed(answer: tuple[str, list[str]] | None) -> None:
-            if answer is not None:
+            if answer is not None and frozenset(answer[1]) != current:
                 self._apply(
                     lambda: tokens.set_features(self.server.api_env, name, answer[1]),
                     name,
@@ -298,16 +304,26 @@ class TokensScreen(Screen[None]):
         panel.show_working("Changing the tokens…")
         server = self.server
         actions: tuple[tuple[str, str], ...] = ()
+        issued: list[str] = []  # the write's return value, kept even if the restart fails
+
+        def capture() -> str | None:
+            value = write()
+            if value is not None:
+                issued.append(value)
+            return value
+
+        token: str | None = None
         try:
-            token, result = await apply_and_check(server, [server.api_env], [API_UNIT], write)
+            token, result = await apply_and_check(server, [server.api_env], [API_UNIT], capture)
         except tokens.TokenError as error:
-            token, result = None, HealthResult(False, str(error))
+            result = HealthResult(False, str(error))
         except NotPermitted:
             self._busy = False
             admin_app(self).setup_incomplete(NOT_PERMITTED)
             return
         except ServerError as error:
-            token = None
+            # A change that was written may have issued a token; it is valid, so show it.
+            token = issued[0] if issued else None
             result = HealthResult(False, error.summary, tuple(error.details.splitlines()))
             actions = (PUT_BACK,)
         else:

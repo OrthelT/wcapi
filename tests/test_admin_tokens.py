@@ -7,8 +7,9 @@ from textual.widgets import DataTable, Input, OptionList
 from admin_util import settle, text_of
 from wcapi import tokens
 from wcapi.admin.app import AdminApp
-from wcapi.admin.backend import API_UNIT
+from wcapi.admin.backend import API_UNIT, ServerError
 from wcapi.admin.screens.home import HomeScreen
+from wcapi.admin.screens.setup import SetupScreen
 from wcapi.admin.screens.tokens import TokenForm, TokenReveal, TokensScreen
 from wcapi.admin.sim import Scenario, SimServer
 from wcapi.api.auth import hash_token
@@ -56,9 +57,13 @@ async def test_new_token_is_revealed_once_and_works(tmp_path: Path):
         await pilot.press("escape")
         await pilot.pause()
         assert isinstance(app.screen, TokenReveal)  # stays until confirmed
+        await pilot.click("#token-copy")
+        await pilot.pause()
+        assert app.clipboard == token
         await pilot.click("#token-done")
         await settle(pilot)
         assert isinstance(app.screen, TokensScreen)
+        assert app.clipboard != token  # a later ctrl+v must not paste the secret
         # The token is gone from every screen on the stack.
         for screen in app.screen_stack:
             for widget in screen.query("*"):
@@ -277,3 +282,76 @@ async def test_form_and_reveal_fit_80_by_24(tmp_path: Path):
         await pilot.pause()
         assert_inside(app, ["token-value", "token-copy", "token-done"], size)
         assert app.screen.query_one("#token-value").region.height == 1
+
+
+async def test_server_error_after_the_write_still_reveals_the_token(tmp_path: Path):
+    sim = SimServer(tmp_path)
+
+    async def refuse(units):
+        raise ServerError("Could not restart the API.", "line one")
+
+    sim.restart = refuse  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await open_tokens(pilot)
+        await pilot.press("n")
+        await pilot.pause()
+        app.screen.query_one("#token-name", Input).value = "carol"
+        await pilot.click("#token-save")
+        await settle(pilot)
+        assert isinstance(app.screen, TokenReveal)
+        token = text_of(app, "#token-value")
+        await pilot.click("#token-done")
+        await settle(pilot)
+        assert isinstance(app.screen, TokensScreen)
+        assert text_of(app, "#result") == "Could not restart the API."
+        assert app.screen.query_one("#result").has_class("failed")
+        assert app.screen.query("#put-back")
+    user = Settings(_env_file=sim.api_env).api_tokens[hash_token(token)]  # type: ignore[call-arg]
+    assert user.username == "carol"
+
+
+async def test_refused_restart_after_new_leaves_the_file_and_shows_setup(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    before = sim.api_env.read_bytes()
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await open_tokens(pilot)
+        sim.scenario.not_permitted = True
+        await pilot.press("n")
+        await pilot.pause()
+        app.screen.query_one("#token-name", Input).value = "carol"
+        await pilot.click("#token-save")
+        await settle(pilot)
+        assert isinstance(app.screen, SetupScreen)
+        assert not any(isinstance(s, TokenReveal) for s in app.screen_stack)
+    assert sim.api_env.read_bytes() == before
+    assert len(names(sim)) == 3
+
+
+async def test_change_access_form_wording_and_unchanged_save_is_a_no_op(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    before = sim.api_env.read_bytes()
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await open_tokens(pilot)
+        await pilot.press("enter")
+        await pilot.pause()
+        assert isinstance(app.screen, TokenForm)
+        texts = [text_of(app, f"#{w.id}") for w in app.screen.query("Static") if w.id]
+        assert not any("Creating a token" in t for t in texts)
+        assert any(t == "Saving restarts the API (about 2 seconds)." for t in texts)
+        await pilot.click("#token-save")
+        await settle(pilot)
+        assert isinstance(app.screen, TokensScreen)
+    assert sim.restarts == [] and sim.api_env.read_bytes() == before
+
+
+async def test_new_form_keeps_the_creating_wording(tmp_path: Path):
+    app = AdminApp(SimServer(tmp_path))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await open_tokens(pilot)
+        await pilot.press("n")
+        await pilot.pause()
+        texts = [text_of(app, f"#{w.id}") for w in app.screen.query("Static") if w.id]
+        assert "Creating a token restarts the API (about 2 seconds)." in texts
