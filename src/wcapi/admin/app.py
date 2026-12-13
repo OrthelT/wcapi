@@ -19,6 +19,7 @@ from textual.screen import Screen
 from textual.widgets import Static
 
 from wcapi.admin.backend import Server
+from wcapi.admin.real import RealServer
 from wcapi.admin.screens.home import HomeScreen
 from wcapi.admin.screens.setup import SetupScreen
 from wcapi.admin.sim import SCENARIOS, SimServer
@@ -149,11 +150,12 @@ def main(argv: list[str] | None = None) -> int:
         "--scenario", choices=sorted(SCENARIOS), help="a simulated situation (implies --demo)"
     )
     args = parser.parse_args(argv)
-    if not (args.demo or args.scenario):
-        print("wcapi-admin: only --demo works in this build", file=sys.stderr)
-        return 2
-    root = Path(tempfile.mkdtemp(prefix="wcapi-admin-demo-"))
-    server = SimServer(root, SCENARIOS[args.scenario or "ok"], realtime=True)
+    server: Server
+    if args.demo or args.scenario:
+        root = Path(tempfile.mkdtemp(prefix="wcapi-admin-demo-"))
+        server = SimServer(root, SCENARIOS[args.scenario or "ok"], realtime=True)
+    else:
+        server = RealServer()
 
     preload()
     app = AdminApp(server)
