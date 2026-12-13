@@ -12,15 +12,24 @@ HOST=${WCAPI_ADMIN_HOST:-orthel@2.28.108.214}
 # If the rollback itself fails, "not-put-back" makes the output differ from two "active" lines.
 RESCUE='systemctl --no-ask-password start wcapi-rollback.service && sleep 2 && while [ "$(systemctl show -P ActiveState wcapi-apply.service)" = activating ]; do sleep 1; done || echo not-put-back; systemctl is-active esi-api.service wcapi-sync.service'
 
+# Notices a dead connection within about 45 seconds instead of hanging.
+KEEPALIVE='ServerAliveInterval=15'
+
 NO_CONNECTION='Could not connect to the server. Check your network connection and try again.'
 
 if [ "${1:-}" != "--rescue" ]; then
     status=0
-    ssh -t "$HOST" env TERM=xterm-256color /usr/local/bin/wcapi-admin "$@" || status=$?
-    if [ "$status" -eq 255 ]; then
-        echo "$NO_CONNECTION" >&2
-        exit 1
-    fi
+    ssh -o "$KEEPALIVE" -t "$HOST" env TERM=xterm-256color /usr/local/bin/wcapi-admin "$@" || status=$?
+    case $status in
+        255)
+            echo "$NO_CONNECTION" >&2
+            exit 1
+            ;;
+        127)
+            echo "The admin tool is not set up on the server yet; run the setup script first." >&2
+            exit 1
+            ;;
+    esac
     exit "$status"
 fi
 
@@ -35,8 +44,9 @@ case $answer in
         ;;
 esac
 
+echo "Putting back the previous version. This can take a few minutes."
 status=0
-output=$(ssh "$HOST" "$RESCUE") || status=$?
+output=$(ssh -o "$KEEPALIVE" "$HOST" "$RESCUE") || status=$?
 if [ "$status" -eq 255 ]; then
     echo "$NO_CONNECTION" >&2
     exit 1
