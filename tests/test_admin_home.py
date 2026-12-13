@@ -370,3 +370,15 @@ async def test_a_missing_settings_file_is_setup_incomplete(tmp_path: Path):
             "Setup incomplete: a settings file in /etc/wcapi is missing or cannot be read."
         )
         assert sim.started == []  # stopped before the GitHub check
+
+
+def test_demo_removes_its_folder_on_exit(monkeypatch: pytest.MonkeyPatch):
+    roots: list[Path] = []
+
+    def run(self: AdminApp, *args, **kwargs) -> None:
+        roots.append(self.server.api_env.parent)
+        assert self.server.api_env.exists()
+
+    monkeypatch.setattr(AdminApp, "run", run)
+    assert main(["--demo"]) == 0
+    assert len(roots) == 1 and not roots[0].exists()

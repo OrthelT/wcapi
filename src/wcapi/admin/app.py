@@ -6,6 +6,7 @@ import importlib
 import io
 import os
 import pkgutil
+import shutil
 import sys
 import tempfile
 import traceback
@@ -151,15 +152,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     server: Server
+    demo_root: Path | None = None
     if args.demo or args.scenario:
-        root = Path(tempfile.mkdtemp(prefix="wcapi-admin-demo-"))
-        server = SimServer(root, SCENARIOS[args.scenario or "ok"], realtime=True)
+        demo_root = Path(tempfile.mkdtemp(prefix="wcapi-admin-demo-"))
+        server = SimServer(demo_root, SCENARIOS[args.scenario or "ok"], realtime=True)
     else:
         server = RealServer()
 
-    preload()
-    app = AdminApp(server)
-    result = app.run()
+    try:
+        preload()
+        app = AdminApp(server)
+        result = app.run()
+    finally:
+        if demo_root is not None:  # the simulated settings files
+            shutil.rmtree(demo_root, ignore_errors=True)
     if app.crashed:
         saved = app.crash_path
         print(CRASHED.format(path=saved) if saved else CRASHED_UNSAVED, file=sys.stderr)
