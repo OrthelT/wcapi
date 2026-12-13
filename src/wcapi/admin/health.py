@@ -10,6 +10,8 @@ from wcapi.admin.backend import API_UNIT, SYNC_UNIT, NotPermitted, Server, is_er
 
 API_TIMEOUT, SYNC_TIMEOUT, POLL = 30.0, 90.0, 0.5
 DETAIL_LINES = 15
+# wcapi.sync.main logs "pull ok changed=... in ...s" after every pull that worked.
+PULL_OK = "pull ok"
 
 
 @dataclass(frozen=True)
@@ -45,7 +47,7 @@ async def check_sync(server: Server, *, since: datetime) -> HealthResult:
         lines = await server.journal([SYNC_UNIT], since=since)
         if any(is_error(line) for line in lines):
             return await _failure(server, SYNC_UNIT, since, "The data sync reported an error.")
-        if state.active_state == "active" and any("pull ok" in line.message for line in lines):
+        if state.active_state == "active" and any(PULL_OK in line.message for line in lines):
             return HealthResult(True, "The data sync is running and pulled successfully.")
         await server.sleep(POLL)
     return await _failure(
@@ -73,12 +75,19 @@ async def restart_and_check(server: Server, units: Sequence[str]) -> HealthResul
 
 
 async def healthy_now(server: Server, units: Sequence[str]) -> bool:
-    """One immediate look, no waiting: are these units up and answering right now?"""
+    """One immediate look, no waiting: are these units up and working right now? The API must
+    answer; the data sync must have pulled since it started, because with a wrong credential it
+    stays active and only logs failed pulls."""
     for unit in units:
-        if (await server.unit(unit)).active_state != "active":
+        state = await server.unit(unit)
+        if state.active_state != "active":
             return False
         if unit == API_UNIT and await server.api_status() != 401:
             return False
+        if unit == SYNC_UNIT:
+            pull = await server.last_line(SYNC_UNIT, PULL_OK)
+            if pull is None or state.active_since is None or pull.at < state.active_since:
+                return False
     return True
 
 

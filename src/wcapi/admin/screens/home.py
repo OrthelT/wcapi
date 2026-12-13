@@ -26,6 +26,7 @@ from wcapi.admin.backend import (
     ServerError,
     UnitState,
 )
+from wcapi.admin.health import PULL_OK
 from wcapi.admin.screens import admin_app
 from wcapi.admin.screens.logs import LogsScreen
 from wcapi.admin.screens.restart import RestartScreen
@@ -214,7 +215,7 @@ class HomeScreen(Screen[None]):
         update, rollback = await server.unit(UPDATE_UNIT), await server.unit(ROLLBACK_UNIT)
         apply, fetch = await server.unit(APPLY_UNIT), await server.unit(FETCH_UNIT)
         git = await server.git()
-        pull = await server.last_line(SYNC_UNIT, "pull ok")
+        pull = await server.last_line(SYNC_UNIT, PULL_OK)
         try:
             interval = settings.load(server.api_env, server.sync_env).interval_minutes
             bad_setting = False

@@ -45,6 +45,8 @@ class Scenario:
     fail_step: Literal[None, "download", "packages", "apply"] = None
     api_down_after_update: bool = False  # the API never answers while the new version is deployed
     api_down_after_env_change: bool = False  # ... while api_env differs from its backup
+    sync_down_after_env_change: bool = False  # every pull fails while sync_env differs from its
+    # backup (a wrong credential): the data sync stays active and logs the failure
     not_permitted: bool = False  # start() and restart() raise NotPermitted
     stale_session: bool = False
     missing: Literal[None, "settings", "journal", "git"] = None
@@ -67,6 +69,7 @@ START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 SERVICES_UP_FOR = timedelta(hours=3, minutes=12)
 PULL_INTERVAL = 300.0
 PULL_OK = "INFO wcapi.sync: pull ok changed=False in 0.4s"
+PULL_FAILED = "ERROR wcapi.sync: pull failed; reconnecting next iteration"
 STARTUP_FAILED = "ERROR:    Application startup failed. Exiting."
 
 HEAD_SUBJECT = (
@@ -319,11 +322,12 @@ class SimServer:
             s.api_down_after_env_change and self._env_changed()
         )
 
-    def _env_changed(self) -> bool:
-        backup = envfile.backup_path(self.api_env)
+    def _env_changed(self, path: Path | None = None) -> bool:
+        path = path or self.api_env
+        backup = envfile.backup_path(path)
         if not backup.exists():
             return False
-        return self.api_env.read_bytes() != backup.read_bytes()
+        return path.read_bytes() != backup.read_bytes()
 
     def _launch(self, unit: str) -> None:
         """A service process starts now."""
@@ -358,7 +362,10 @@ class SimServer:
     def _schedule_pull(self, unit: str, generation: int, delay: float) -> None:
         def pull() -> None:
             if self._current(unit, generation):
-                self.log(unit, PULL_OK)
+                failing = self.scenario.sync_down_after_env_change and self._env_changed(
+                    self.sync_env
+                )
+                self.log(unit, PULL_FAILED if failing else PULL_OK)
                 self._schedule_pull(unit, generation, PULL_INTERVAL)
 
         self._after(delay, pull)
