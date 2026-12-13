@@ -39,22 +39,16 @@ curl -H "$AUTH" http://127.0.0.1:8000/api/doctrines
 
 ## API tokens
 
-Every API route needs a bearer token. Use the `wcapi-token` command to issue, revoke and list
-tokens. It edits the `WCAPI_API_TOKENS` line of the API's settings file, and you restart the
-API afterwards.
+Every API route needs a bearer token. The way to issue, change and revoke tokens on the
+production server is `wcapi-admin`, menu entry "API tokens". The tool restarts the API for you
+after each change.
 
-### Issue a token for someone (production)
-
-Run these on the **API server**, not your workstation. The production settings file
-`/etc/esi-api.env` is on the server and only root can read it, so every command needs `sudo`.
-
-```bash
-ssh orthel@2.28.108.214
-sudo /opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES
-sudo systemctl restart esi-api
-```
-
-`add` takes a username that names the person or app, then the features the token may use:
+- **New** asks for a name and shows a checkbox for each feature. It then shows the token once,
+  in a highlighted box. Copy it before you leave the screen.
+- **Change access** edits the features and keeps the same token.
+- **Replace** issues a new token with the same name and access. The old token stops working.
+  Use it when a token is lost or leaked.
+- **Revoke** deletes a token.
 
 | Feature | Routes it unlocks |
 |---|---|
@@ -62,35 +56,38 @@ sudo systemctl restart esi-api
 | `DOCTRINES` | `/api/doctrines*`, `/api/fits/*` |
 | none | `/api/freshness` only (every token can call it) |
 
-The command prints the token once:
+Send the new token to the person privately. The server keeps only its SHA-256 digest, so if the
+token is lost, replace it. Each username can hold one token. Names can use letters, digits, `.`,
+`_` and `-`.
 
-```
-Added 'alice-frontend' with features: DOCTRINES MARKETS
-Token: 3q2-Xv...
-Send the token to the user now. It is not stored and can't be shown again.
-Now restart the API: sudo systemctl restart esi-api
-```
-
-Copy the token and send it to the person privately. The server keeps only its SHA-256 digest,
-so if the token is lost, revoke it and issue a new one. Each username can hold one token.
-
-Check that the new token works, from anywhere:
+Check that a token works, from anywhere:
 
 ```bash
 curl -H "Authorization: Bearer <token>" https://api.wintercomarkets.space/api/freshness
 ```
 
-### Other commands (production)
+### Without the tool
+
+The `wcapi-token` command does the same jobs from a shell. It edits the `WCAPI_API_TOKENS` line
+of the API's settings file, `/etc/wcapi/esi-api.env`. Members of the `wcapi-admin` group can
+write that file, so no `sudo` is needed. Run these on the **API server**, then restart the API.
 
 ```bash
-sudo /opt/esi-api/app/.venv/bin/wcapi-token list                    # who has a token, and their features
-sudo /opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend   # delete a token
-sudo systemctl restart esi-api                                      # after add or revoke
+ssh orthel@2.28.108.214
+/opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES   # prints the token once
+/opt/esi-api/app/.venv/bin/wcapi-token set-features alice-frontend MARKETS    # change access, keep the token
+/opt/esi-api/app/.venv/bin/wcapi-token replace alice-frontend                 # new token, same access
+/opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend                  # delete a token
+/opt/esi-api/app/.venv/bin/wcapi-token list                                   # who has a token, and their features
+systemctl restart esi-api                                                     # after any change
 ```
 
-To change someone's features, revoke their token and add a new one.
+The command prints the token once:
 
-### Local development
+```
+Added 'alice-frontend' with features: DOCTRINES MARKETS
+Token: 3q2-Xv...
+```
 
 On your workstation, point the command at the repo's `.env` with `--env-file`, then restart
 uvicorn:
@@ -99,16 +96,16 @@ uvicorn:
 uv run wcapi-token --env-file .env add dev MARKETS DOCTRINES
 ```
 
-Without `--env-file` the command edits `/etc/esi-api.env`, which exists only on the server.
+Without `--env-file` the command edits `/etc/wcapi/esi-api.env`, which exists only on the server.
 
 ### Common errors
 
 | Message | Cause and fix |
 |---|---|
-| `Can't read /etc/esi-api.env. Run with sudo.` | You left out `sudo`. |
-| `/etc/esi-api.env does not exist.` | You ran it on your workstation. SSH to the server, or pass `--env-file .env`. |
-| `'alice-frontend' already has a token.` | Revoke the old token first. |
-| `The key for '<caller>' ... is not a SHA-256 digest` | The file still has the `<digest>` placeholder from the example. Remove that entry with `sudoedit /etc/esi-api.env`. |
+| `Can't read /etc/wcapi/esi-api.env. Your account needs the wcapi-admin group.` | Your account is not in the group, or your session is older than the membership. Disconnect and reconnect. |
+| `/etc/wcapi/esi-api.env does not exist.` | You ran it on your workstation. SSH to the server, or pass `--env-file .env`. |
+| `'alice-frontend' already has a token.` | Revoke the old token first, or use `replace`. |
+| `The key for '<caller>' ... is not a SHA-256 digest` | The file still has the `<digest>` placeholder from the example. Remove that entry from `/etc/wcapi/esi-api.env`. |
 | `curl` returns 401 | The API hasn't been restarted, or the token was mistyped. |
 | `curl` returns 403 | The token lacks the feature that route needs. |
 
@@ -203,6 +200,46 @@ development):
   }
 }
 ```
+
+## Managing the server
+
+`wcapi-admin` is a screen tool for the production server. You move with the arrow keys and
+press Enter. You never type a command, a path or a password. It runs on the server as the
+`orthel` account and needs no `sudo`.
+
+Open it from your workstation:
+
+```bash
+wcapi-admin
+```
+
+That command is a small launcher script that opens an SSH session and starts the tool. To
+install it, see `deploy/README.md`, section "Managing the server with wcapi-admin".
+
+The menu has five entries:
+
+| Entry | What it does |
+|---|---|
+| Update | Checks GitHub for a new version, installs it, restarts the services and checks that the API answers. Offers to put back the previous version if that fails. |
+| Restart | Restarts the API, the data sync, or both, then checks that they work. |
+| API tokens | Lists, creates, changes, replaces and revokes tokens. A new token is shown once. |
+| Logs | Shows the API, data sync or update logs for a time range, with an "Errors only" switch. |
+| Settings | Changes the minutes between data pulls, the websites allowed to call the API, and the Turso credential. |
+
+If an update leaves the tool itself unable to start, put back the previous version from your
+workstation without opening the tool. It asks first, and it can take a few minutes:
+
+```bash
+wcapi-admin --rescue
+```
+
+To try the tool on any machine with simulated data, and without a server:
+
+```bash
+uv run wcapi-admin --demo
+```
+
+The server needs a one-time setup first. See `deploy/README.md`.
 
 ## Settings
 
