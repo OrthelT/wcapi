@@ -1,6 +1,9 @@
 [Unit]
 Description=wcapi admin: put back the previous version
 OnSuccess=wcapi-apply.service
+# A put-back started while an update (or the apply after it) runs waits for it to end, so the
+# two never run git and uv in the checkout at the same time.
+After=wcapi-update.service wcapi-apply.service
 
 [Service]
 Type=oneshot

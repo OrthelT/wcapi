@@ -54,6 +54,12 @@ def test_api_unit_keeps_the_jobs_last_result_loaded():
     assert "WantedBy=multi-user.target" in unit("esi-api")  # enabled, so never unloaded
 
 
+def test_put_back_queues_behind_a_running_update():
+    orders = re.findall(r"^After=(.*)$", unit("wcapi-rollback"), re.M)
+    assert [o.split() for o in orders] == [["wcapi-update.service", "wcapi-apply.service"]]
+    assert "wcapi-rollback" not in unit("wcapi-update")  # no ordering cycle
+
+
 def test_apply_uses_fixed_commands_only():
     commands = re.findall(r"^ExecStart=(\S+)", unit("wcapi-apply"), re.M)
     assert commands == ["/usr/bin/find", "/usr/bin/systemctl", "/usr/bin/systemctl"]
