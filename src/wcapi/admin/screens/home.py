@@ -38,6 +38,10 @@ from wcapi.admin.updates import API_SILENT_REFRESHES, Notice, api_misses, home_n
 from wcapi.admin.widgets import printable
 
 NO_ANSWER = "The server did not answer. Press r to try again."
+CHECK_FAILED = "Setup incomplete: journalctl or git could not be run on this server."
+SETTINGS_UNREADABLE = (
+    "Setup incomplete: a settings file in /etc/wcapi is missing or cannot be read."
+)
 BAD_SETTING = "A setting could not be read. Open Settings to fix it."
 REFRESH_SECONDS = 3.0
 
@@ -89,6 +93,10 @@ def duration(span: timedelta) -> str:
     if minutes:
         return f"{minutes}m"
     return f"{seconds}s"
+
+
+class _SetupProblem(Exception):
+    """Something setup should have provided is missing: the message for the Setup screen."""
 
 
 class Menu(OptionList):
@@ -161,18 +169,21 @@ class HomeScreen(Screen[None]):
 
     @work(group="check", exclusive=True)
     async def _open(self) -> None:
-        problem = (await self.server.preflight()).problem
+        try:
+            problem = (await self.server.preflight()).problem
+        except ServerError:
+            problem = CHECK_FAILED
         if problem is not None:
             admin_app(self).setup_incomplete(problem)
             return
         self._opened = True
-        await self._refresh()
-        await self._check_github()
+        if await self._refresh():
+            await self._check_github()
 
     @work(group="check", exclusive=True)
     async def _recheck(self) -> None:
-        await self._refresh()
-        await self._check_github()
+        if await self._refresh():
+            await self._check_github()
 
     @work(group="refresh")
     async def _refresh_soon(self) -> None:
@@ -193,19 +204,25 @@ class HomeScreen(Screen[None]):
             self._checking = False
         await self._refresh()
 
-    async def _refresh(self) -> None:
+    async def _refresh(self) -> bool:
         """Read and show the current state. A failed request keeps the last known state on
-        screen with one sentence above the notices; anything unexpected still crashes."""
+        screen with one sentence above the notices; anything unexpected still crashes.
+        False when the Setup screen has replaced this one."""
         self._refreshing += 1
         try:
             await self._load()
         except ServerError:
             self._no_answer = True
+        except _SetupProblem as problem:
+            self._opened = False  # no more refreshes
+            admin_app(self).setup_incomplete(str(problem))
+            return False
         else:
             self._no_answer = False
         finally:
             self._refreshing -= 1
         self._show_notices(self._notices)
+        return True
 
     async def _load(self) -> None:
         server = self.server
@@ -226,6 +243,8 @@ class HomeScreen(Screen[None]):
             bad_setting = False
         except settings.SettingsError:
             interval, bad_setting = settings.DEFAULT_INTERVAL_MINUTES, True
+        except OSError:
+            raise _SetupProblem(SETTINGS_UNREADABLE) from None
         try:
             self._token_count = len(tokens.users(server.api_env))
         except (tokens.TokenError, OSError):

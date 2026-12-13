@@ -339,3 +339,34 @@ async def test_a_failed_github_check_is_shown(tmp_path: Path):
         await pilot.press("r")
         await settle(pilot)
         assert "2 changes on GitHub" in text_of(app, "#version-check")
+
+
+async def test_a_preflight_that_cannot_run_is_setup_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+
+    async def no_journalctl():
+        raise ServerError("The command could not be started.", "journalctl: not found")
+
+    monkeypatch.setattr(sim, "preflight", no_journalctl)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, SetupScreen)
+        assert text_of(app, "#setup-message") == (
+            "Setup incomplete: journalctl or git could not be run on this server."
+        )
+
+
+async def test_a_missing_settings_file_is_setup_incomplete(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.sync_env.unlink()
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        assert isinstance(app.screen, SetupScreen)
+        assert text_of(app, "#setup-message") == (
+            "Setup incomplete: a settings file in /etc/wcapi is missing or cannot be read."
+        )
+        assert sim.started == []  # stopped before the GitHub check
