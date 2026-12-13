@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -13,6 +14,7 @@ import pytest
 
 from wcapi.admin.backend import NotPermitted, ServerError
 from wcapi.admin.real import (
+    JOB_TIMEOUT,
     Completed,
     RealServer,
     parse_commits,
@@ -96,9 +98,11 @@ def test_parse_commits_and_name_status():
 class FakeRun:
     def __init__(self, replies: dict[str, Completed]):
         self.replies, self.calls = replies, []
+        self.time_limits: list[float | None] = []
 
-    async def __call__(self, argv: Sequence[str]) -> Completed:
+    async def __call__(self, argv: Sequence[str], *, time_limit: float | None = None) -> Completed:
         self.calls.append(list(argv))
+        self.time_limits.append(time_limit)
         for needle, reply in self.replies.items():
             if needle in " ".join(argv):
                 return reply
@@ -136,6 +140,27 @@ async def test_start_does_not_block_and_never_prompts(tmp_path: Path):
     assert run.calls == [
         ["systemctl", "--no-ask-password", "--no-block", "start", "wcapi-update.service"]
     ]
+
+
+async def test_the_github_check_waits_for_its_job(tmp_path: Path):
+    server, run = make(tmp_path)
+    assert await server.start_and_wait("wcapi-fetch.service") is True
+    assert run.calls == [["systemctl", "--no-ask-password", "start", "wcapi-fetch.service"]]
+    assert run.time_limits == [JOB_TIMEOUT]
+    unit = (Path(__file__).parent.parent / "deploy/wcapi-fetch.service").read_text()
+    assert JOB_TIMEOUT > int(re.findall(r"^TimeoutStartSec=(\d+)$", unit, re.M)[0])
+
+    failed_job = (
+        "Job for wcapi-fetch.service failed because the control process exited with error code."
+    )
+    failed, _ = make(tmp_path, {"start": Completed(1, "", failed_job)})
+    assert await failed.start_and_wait("wcapi-fetch.service") is False
+    refused, _ = make(tmp_path, {"start": Completed(1, "", "Access denied")})
+    with pytest.raises(NotPermitted):
+        await refused.start_and_wait("wcapi-fetch.service")
+    missing, _ = make(tmp_path, {"start": Completed(5, "", "Unit wcapi-fetch.service not found.")})
+    with pytest.raises(ServerError):
+        await missing.start_and_wait("wcapi-fetch.service")
 
 
 async def test_unit_command_and_failure(tmp_path: Path):

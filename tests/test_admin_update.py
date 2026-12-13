@@ -270,18 +270,10 @@ async def test_escape_and_buttons_do_nothing_while_an_update_runs(tmp_path: Path
 
 async def test_check_for_a_new_version_reports_a_failed_fetch(tmp_path: Path):
     sim = SimServer(tmp_path)
-    real_unit = sim.unit
-
-    async def unit(name: str) -> UnitState:
-        state = await real_unit(name)
-        if name == FETCH_UNIT and state.active_state != "activating":
-            return UnitState("failed", "exit-code", state.active_since, state.finished_at)
-        return state
-
     app = AdminApp(sim)
     async with app.run_test(size=(100, 34)) as pilot:
         await open_update(pilot)
-        sim.unit = unit  # type: ignore[method-assign]
+        sim.scenario.fetch_fails = True
         await pilot.click("#update-check")
         await settle(pilot)
         assert text_of(app, "#result") == "Could not reach GitHub. Try again in a moment."

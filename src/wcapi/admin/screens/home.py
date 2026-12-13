@@ -40,7 +40,6 @@ from wcapi.admin.widgets import printable
 NO_ANSWER = "The server did not answer. Press r to try again."
 BAD_SETTING = "A setting could not be read. Open Settings to fix it."
 REFRESH_SECONDS = 3.0
-FETCH_POLL_SECONDS = 0.5
 
 MENU = (
     ("update", "Update"),
@@ -184,9 +183,7 @@ class HomeScreen(Screen[None]):
         self._checking, self._check_failed = True, False
         self._show_check_line("Checking GitHub…", "working")
         try:
-            await server.start(FETCH_UNIT)
-            while (await server.unit(FETCH_UNIT)).active_state == "activating":
-                await server.sleep(FETCH_POLL_SECONDS)
+            self._check_failed = not await server.start_and_wait(FETCH_UNIT)
         except NotPermitted:
             admin_app(self).setup_incomplete(NOT_PERMITTED)
             return

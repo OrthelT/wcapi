@@ -326,3 +326,16 @@ async def test_no_answer_during_an_update_is_not_a_notice(
             assert "not answering" not in text_of(app, "#notices")
             await sim.sleep(3)
         assert "An update is in progress." in text_of(app, "#notices")
+
+
+async def test_a_failed_github_check_is_shown(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(fetch_fails=True))
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        assert text_of(app, "#version-check").startswith("✗ could not check GitHub")
+        assert "changes" not in text_of(app, "#notices")
+        sim.scenario.fetch_fails = False
+        await pilot.press("r")
+        await settle(pilot)
+        assert "2 changes on GitHub" in text_of(app, "#version-check")

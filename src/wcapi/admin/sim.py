@@ -49,6 +49,7 @@ class Scenario:
     sync_down_after_env_change: bool = False  # every pull fails while sync_env differs from its
     # backup (a wrong credential): the data sync stays active and logs the failure
     not_permitted: bool = False  # start() and restart() raise NotPermitted
+    fetch_fails: bool = False  # wcapi-fetch cannot reach GitHub
     stale_session: bool = False
     missing: Literal[None, "settings", "journal", "git"] = None
     sync_stale: bool = False  # last "pull ok" was 23 minutes ago
@@ -379,6 +380,10 @@ class SimServer:
         self._after(delay, pull)
 
     def _fetch_done(self) -> None:
+        if self.scenario.fetch_fails:
+            self.log(FETCH_UNIT, "ssh: Could not resolve hostname github.com: Temporary failure")
+            self._finish(FETCH_UNIT, False)
+            return
         if not self._upstream_known:
             self._history += self._upstream_commits()
             self._upstream_known = True
@@ -475,6 +480,12 @@ class SimServer:
             self._apply()
         else:
             self._launch(unit)
+
+    async def start_and_wait(self, unit: str) -> bool:
+        await self.start(unit)
+        while self._units.get(unit, _NEVER_RAN).active_state == "activating":
+            await self.sleep(0.5)
+        return self._units.get(unit, _NEVER_RAN).result == "success"
 
     async def restart(self, units: Sequence[str]) -> None:
         self._catch_up()

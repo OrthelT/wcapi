@@ -122,6 +122,11 @@ class Server(Protocol):
         """Return once the job is queued."""
         ...
 
+    async def start_and_wait(self, unit: str) -> bool:
+        """Start a one-shot unit and return when it has finished: True when it succeeded,
+        False when it failed. Only for short jobs (the GitHub check)."""
+        ...
+
     async def restart(self, units: Sequence[str]) -> None:
         """Return when systemd has restarted them."""
         ...

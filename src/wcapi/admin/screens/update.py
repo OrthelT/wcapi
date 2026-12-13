@@ -53,7 +53,6 @@ from wcapi.admin.widgets import (
 Mode = Literal["offer", "watch", "rollback"]
 
 POLL_SECONDS = 1.0
-FETCH_POLL_SECONDS = 0.5
 WATCH_LOOKBACK = timedelta(hours=1)
 LOG_UNITS = (UPDATE_UNIT, ROLLBACK_UNIT, APPLY_UNIT)
 HEALTH_UNITS = (SYNC_UNIT, API_UNIT)
@@ -321,9 +320,7 @@ class UpdateScreen(Screen[None]):
         panel = self.query_one(ResultPanel)
         panel.show_working("Checking GitHub…")
         try:
-            await server.start(FETCH_UNIT)
-            while (fetch := await server.unit(FETCH_UNIT)).active_state == "activating":
-                await server.sleep(FETCH_POLL_SECONDS)
+            fetched = await server.start_and_wait(FETCH_UNIT)
             git = await server.git()
         except NotPermitted:
             self._checking = False
@@ -336,7 +333,7 @@ class UpdateScreen(Screen[None]):
             return
         self._checking = False
         self._show_git(git)
-        if fetch.result != "success":
+        if not fetched:
             panel.show(HealthResult(False, FETCH_FAILED))
         else:
             panel.clear()

@@ -11,11 +11,11 @@ import re
 import socket
 import urllib.error
 import urllib.request
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from wcapi.admin.backend import (
     API_UNIT,
@@ -34,10 +34,15 @@ if TYPE_CHECKING:
     from wcapi.admin.backend import Server
 
 COMMAND_TIMEOUT = 60.0
+# A blocking start waits for the job itself: above wcapi-fetch.service's TimeoutStartSec=60.
+JOB_TIMEOUT = 90.0
 ADMIN_GROUP = "wcapi-admin"
 PREVIOUS_REF = "refs/wcapi/previous"
 SHOW_PROPERTIES = "ActiveState,Result,ActiveEnterTimestamp,InactiveEnterTimestamp"
 REFUSED = ("Interactive authentication required", "Access denied")
+# How systemctl says that a job it waited for failed, e.g. "Job for wcapi-fetch.service failed
+# because the control process exited with error code."
+JOB_FAILED = "Job for "
 
 
 @dataclass(frozen=True)
@@ -47,11 +52,15 @@ class Completed:
     err: str
 
 
-Runner = Callable[[Sequence[str]], Awaitable[Completed]]
+class Runner(Protocol):
+    def __call__(
+        self, argv: Sequence[str], *, time_limit: float | None = None
+    ) -> Awaitable[Completed]: ...
 
 
-async def run_command(argv: Sequence[str]) -> Completed:
-    """Run one command, capturing its output. Kills it after COMMAND_TIMEOUT seconds."""
+async def run_command(argv: Sequence[str], *, time_limit: float | None = None) -> Completed:
+    """Run one command, capturing its output. Kills it after `time_limit` seconds
+    (COMMAND_TIMEOUT when not given)."""
     try:
         process = await asyncio.create_subprocess_exec(
             *argv,
@@ -64,7 +73,8 @@ async def run_command(argv: Sequence[str]) -> Completed:
             "The command could not be started.", f"{' '.join(argv)}: {error}"
         ) from error
     try:
-        out, err = await asyncio.wait_for(process.communicate(), COMMAND_TIMEOUT)
+        limit = COMMAND_TIMEOUT if time_limit is None else time_limit
+        out, err = await asyncio.wait_for(process.communicate(), limit)
     except TimeoutError:
         await _reap(process)
         raise ServerError("The server did not answer in time.", " ".join(argv)) from None
@@ -234,6 +244,15 @@ class RealServer:
         self._check_change(
             await self._run(["systemctl", "--no-ask-password", "--no-block", "start", unit])
         )
+
+    async def start_and_wait(self, unit: str) -> bool:
+        done = await self._run(
+            ["systemctl", "--no-ask-password", "start", unit], time_limit=JOB_TIMEOUT
+        )
+        if done.code != 0 and JOB_FAILED in done.err:
+            return False
+        self._check_change(done)
+        return True
 
     async def restart(self, units: Sequence[str]) -> None:
         self._check_change(await self._run(["systemctl", "--no-ask-password", "restart", *units]))
