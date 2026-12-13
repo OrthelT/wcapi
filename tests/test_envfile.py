@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import pytest
@@ -67,3 +68,19 @@ def test_backup_is_created_once_refreshed_and_restored(env: Path):
 def test_set_value_rejects_line_breaks(value: str):
     with pytest.raises(ValueError, match="line break"):
         envfile.set_value(["A=1"], "A", value)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can write a read-only file")
+def test_backup_copies_replace_files_this_account_cannot_write(env: Path):
+    # Another member's file: this account may replace it in the shared folder but not open it
+    # for writing, nor chmod it. A read-only file stands in for that here.
+    backup = envfile.backup_path(env)
+    backup.write_text("old backup\n")
+    backup.chmod(0o440)
+    envfile.refresh_backup(env)
+    assert backup.read_text() == TEXT and backup.stat().st_mode & 0o777 == 0o660
+    env.write_text("WCAPI_A=2\n")
+    env.chmod(0o440)
+    envfile.restore_backup(env)
+    assert env.read_text() == TEXT and env.stat().st_mode & 0o777 == 0o660
+    assert sorted(p.name for p in env.parent.iterdir()) == ["x.env", "x.env.bak"]

@@ -5,7 +5,6 @@ leave comments and every other line as they were.
 """
 
 import os
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -45,22 +44,28 @@ def set_value(lines: list[str], key: str, value: str) -> list[str]:
     return result
 
 
-def write_lines(path: Path, lines: list[str]) -> None:
-    """Replace the file atomically, keeping its mode (and owner when running as root)."""
-    # Write a temporary file beside the original and rename it over, so a crash never leaves
-    # a half-written settings file.
-    st = path.stat()
+def _replace(path: Path, content: str | bytes, like: os.stat_result) -> None:
+    """Put `content` at `path` with the mode (and, as root, the owner) of `like`.
+
+    Writes a temporary file beside it and renames it over, so a crash never leaves a
+    half-written file, and a file another account owns is replaced, not opened for writing.
+    """
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write("\n".join(lines) + "\n")
-        os.chmod(tmp, st.st_mode & 0o777)
+        with os.fdopen(fd, "wb" if isinstance(content, bytes) else "w") as f:
+            f.write(content)
+        os.chmod(tmp, like.st_mode & 0o777)
         if os.geteuid() == 0:
-            os.chown(tmp, st.st_uid, st.st_gid)
+            os.chown(tmp, like.st_uid, like.st_gid)
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def write_lines(path: Path, lines: list[str]) -> None:
+    """Replace the file atomically, keeping its mode (and owner when running as root)."""
+    _replace(path, "\n".join(lines) + "\n", path.stat())
 
 
 def backup_path(path: Path) -> Path:
@@ -68,8 +73,7 @@ def backup_path(path: Path) -> Path:
 
 
 def _copy(src: Path, dst: Path) -> None:
-    shutil.copyfile(src, dst)
-    dst.chmod(src.stat().st_mode & 0o777)
+    _replace(dst, src.read_bytes(), src.stat())
 
 
 def ensure_backup(path: Path) -> None:
