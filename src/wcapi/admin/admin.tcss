@@ -292,6 +292,15 @@ TokenReveal {
     margin-top: 0;
 }
 
+#log-limit {
+    color: $text-muted;
+    margin-top: 1;
+}
+
+.-short #log-limit {
+    margin-top: 0;
+}
+
 #log-view {
     height: 1fr;
     min-height: 8;

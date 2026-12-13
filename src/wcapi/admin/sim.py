@@ -32,6 +32,7 @@ from wcapi.admin.backend import (
     Preflight,
     ServerError,
     UnitState,
+    is_error,
 )
 
 if TYPE_CHECKING:
@@ -496,6 +497,7 @@ class SimServer:
         since: datetime | None = None,
         after: str | None = None,
         limit: int = 500,
+        errors_only: bool = False,
     ) -> list[LogLine]:
         self._catch_up()
         first = 0
@@ -507,7 +509,9 @@ class SimServer:
         lines = [
             line
             for line in self._lines[first:]
-            if line.unit in units and (since is None or line.at >= since)
+            if line.unit in units
+            and (since is None or line.at >= since)
+            and (not errors_only or is_error(line))
         ]
         return lines[max(0, len(lines) - limit) :] if limit > 0 else []
 

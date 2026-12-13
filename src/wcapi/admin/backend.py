@@ -92,7 +92,11 @@ class Preflight:
         return None
 
 
-_ERROR_TEXT = re.compile(r"\b(ERROR|CRITICAL)\b|Traceback \(most recent call last\)")
+# The text half of "Errors only": the Python services log errors at journal priority 6, so
+# priority alone would hide them. The same pattern goes to journalctl --grep (PCRE2).
+ERROR_PATTERN = r"\b(ERROR|CRITICAL)\b|Traceback \(most recent call last\)"
+_ERROR_TEXT = re.compile(ERROR_PATTERN)
+ERROR_PRIORITIES = "0..3"  # emerg to err
 
 
 def is_error(line: LogLine) -> bool:
@@ -129,7 +133,11 @@ class Server(Protocol):
         since: datetime | None = None,
         after: str | None = None,
         limit: int = 500,
-    ) -> list[LogLine]: ...
+        errors_only: bool = False,
+    ) -> list[LogLine]:
+        """The newest `limit` lines, oldest first. With `errors_only`, only lines `is_error`
+        accepts, chosen before the limit is applied."""
+        ...
 
     async def last_line(self, unit: str, text: str) -> LogLine | None: ...
 

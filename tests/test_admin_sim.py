@@ -176,3 +176,13 @@ async def test_a_failed_download_leaves_the_previous_version_where_it_was(tmp_pa
     git = await sim.git()
     assert git.head == installed and [c.subject for c in git.pending] == ["feat: a third change"]
     assert git.has_previous  # still the version before the good update, not HEAD
+
+
+async def test_journal_errors_only_picks_errors_before_the_limit(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "ERROR:    early")
+    for i in range(10):
+        sim.log(API_UNIT, f"INFO:     line {i}")
+    assert [ln.message for ln in await sim.journal([API_UNIT], limit=3, errors_only=True)] == [
+        "ERROR:    early"
+    ]

@@ -168,6 +168,53 @@ async def test_journal_arguments(tmp_path: Path):
     ]  # fmt: skip
 
 
+def entry(seconds: int, message: str, cursor: str, priority: int = 6) -> str:
+    return json.dumps(
+        {
+            "__REALTIME_TIMESTAMP": f"{seconds}000000",
+            "MESSAGE": message,
+            "PRIORITY": str(priority),
+            "__CURSOR": cursor,
+        }
+    )
+
+
+async def test_journal_errors_only_filters_at_the_source(tmp_path: Path):
+    by_priority = "\n".join([entry(1, "segfault", "c1", 3), entry(4, "ERROR: both", "c4", 3)])
+    # --grep with -n may list newest first.
+    by_text = "\n".join([entry(4, "ERROR: both", "c4", 3), entry(2, "ERROR: text", "c2")])
+    server, run = make(
+        tmp_path,
+        {"-p 0..3": Completed(0, by_priority, ""), "--grep": Completed(0, by_text, "")},
+    )
+    lines = await server.journal(
+        ["a.service"], since=datetime.fromtimestamp(100, UTC), limit=2, errors_only=True
+    )
+    base = [
+        "journalctl", "--no-pager", "--all", "-o", "json", "-n", "2", "-u", "a.service",
+        "--since", "@100",
+    ]  # fmt: skip
+    assert run.calls == [
+        [*base, "-p", "0..3"],
+        [
+            *base, "--case-sensitive=yes", "--grep",
+            r"\b(ERROR|CRITICAL)\b|Traceback \(most recent call last\)",
+        ],
+    ]  # fmt: skip
+    assert [line.cursor for line in lines] == ["c2", "c4"]  # merged, in time order, newest 2
+
+
+async def test_journal_errors_only_with_no_text_match(tmp_path: Path):
+    by_priority = entry(1, "segfault", "c1", 3)
+    server, _ = make(
+        tmp_path, {"-p 0..3": Completed(0, by_priority, ""), "--grep": Completed(1, "", "")}
+    )
+    assert [line.cursor for line in await server.journal([], errors_only=True)] == ["c1"]
+    broken, _ = make(tmp_path, {"--grep": Completed(1, "", "Failed to open journal")})
+    with pytest.raises(ServerError):
+        await broken.journal([], errors_only=True)
+
+
 async def test_journal_is_oldest_first_and_failure_raises(tmp_path: Path):
     out = "\n".join(
         json.dumps({"__REALTIME_TIMESTAMP": f"{n}000000", "MESSAGE": f"m{n}"}) for n in (1, 2)

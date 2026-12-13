@@ -25,8 +25,10 @@ from wcapi.admin.screens import admin_app
 from wcapi.admin.widgets import printable
 
 FOLLOW_SECONDS = 2.0
+LOG_LIMIT = 500
 EMPTY_TEXT = "Nothing logged in this time range."
 UNREADABLE_TEXT = "The logs could not be read. Try again in a moment."
+LIMIT_TEXT = f"Showing the newest {LOG_LIMIT} lines."
 
 # radio button id: the units it reads
 SOURCES = {
@@ -51,6 +53,9 @@ class LogsScreen(Screen[None]):
         super().__init__()
         self._lines: list[str] = []
         self._cursor: str | None = None
+        # Errors only: lines a reload showed that are newer than the cursor, so the first poll
+        # after it does not show them twice.
+        self._shown_ahead: set[str] = set()
         self._generation = 0  # bumped by every reload; a poll from an older view is dropped
         self._in_flight = 0  # loads and polls in flight
 
@@ -88,12 +93,14 @@ class LogsScreen(Screen[None]):
                     yield Label("Errors only", classes="label")
                     yield Switch(id="log-errors")
             yield Static(EMPTY_TEXT, id="log-empty", markup=False)
+            yield Static(LIMIT_TEXT, id="log-limit", markup=False)
             yield Static("", id="log-notice", classes="failed", markup=False)
             yield RichLog(id="log-view", markup=False, highlight=False, wrap=True)
         yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#log-notice").display = False
+        self.query_one("#log-limit").display = False
         self.set_interval(FOLLOW_SECONDS, self._tick)
         self._request_reload()
 
@@ -161,8 +168,19 @@ class LogsScreen(Screen[None]):
         self._generation += 1
         generation = self._generation
         self._in_flight += 1
+        server, units, since = self.server, self._units(), self._since()
+        errors_only = self._errors_only()
         try:
-            lines = await self.server.journal(self._units(), since=self._since())
+            if errors_only:
+                # Filtered by the server, so an error older than the newest 500 lines still
+                # shows. Following starts at the newest line of any kind, read first: a poll
+                # then never searches back to the last error.
+                newest = await server.journal(units, since=since, limit=1)
+                lines = await server.journal(units, since=since, limit=LOG_LIMIT, errors_only=True)
+                cursor = newest[-1].cursor if newest else None
+            else:
+                lines = await server.journal(units, since=since, limit=LOG_LIMIT)
+                cursor = lines[-1].cursor if lines else None
         except ServerError:
             if generation == self._generation:
                 self._reset()
@@ -174,13 +192,17 @@ class LogsScreen(Screen[None]):
             return
         self._reset()
         self._append(lines, follow=True)
-        if lines:
-            self._cursor = lines[-1].cursor
+        self._cursor = cursor
+        if errors_only:
+            self._shown_ahead = {line.cursor for line in lines}
+        self.query_one("#log-limit").display = len(lines) >= LOG_LIMIT
         self._show_empty(None if self._lines else EMPTY_TEXT)
 
     def _reset(self) -> None:
         self._lines = []
         self._cursor = None
+        self._shown_ahead = set()
+        self.query_one("#log-limit").display = False
         self._show_notice(None)
         self.query_one("#log-view", RichLog).clear()
 
@@ -208,6 +230,8 @@ class LogsScreen(Screen[None]):
         if not lines:
             return
         self._cursor = lines[-1].cursor
+        lines = [line for line in lines if line.cursor not in self._shown_ahead]
+        self._shown_ahead = set()  # the cursor is past all of them now
         # Follow only a view that is at the bottom; one the owner scrolled up stays put.
         self._append(lines, follow=self.query_one("#log-view", RichLog).is_vertical_scroll_end)
         if self._lines:

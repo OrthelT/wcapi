@@ -19,6 +19,8 @@ from typing import TYPE_CHECKING
 
 from wcapi.admin.backend import (
     API_UNIT,
+    ERROR_PATTERN,
+    ERROR_PRIORITIES,
     Commit,
     GitState,
     LogLine,
@@ -243,6 +245,7 @@ class RealServer:
         since: datetime | None = None,
         after: str | None = None,
         limit: int = 500,
+        errors_only: bool = False,
     ) -> list[LogLine]:
         argv = ["journalctl", "--no-pager", "--all", "-o", "json", "-n", str(limit)]
         for unit in units:
@@ -251,8 +254,24 @@ class RealServer:
             argv += ["--since", f"@{int(since.timestamp())}"]
         if after is not None:
             argv += ["--after-cursor", after]
+        if not errors_only:
+            return await self._read_journal(argv)
+        # The error rule has two halves journalctl cannot combine in one call: a priority and a
+        # text match. Each call keeps its newest `limit`; together they hold the newest `limit`.
+        by_priority = await self._read_journal([*argv, "-p", ERROR_PRIORITIES])
+        by_text = await self._read_journal(
+            [*argv, "--case-sensitive=yes", "--grep", ERROR_PATTERN], grep=True
+        )
+        merged = {line.cursor: line for line in (*by_priority, *by_text)}
+        # --grep with -n may list newest first; time order puts both halves right.
+        lines = sorted(merged.values(), key=lambda line: line.at)
+        return lines[-limit:] if limit > 0 else []
+
+    async def _read_journal(self, argv: list[str], *, grep: bool = False) -> list[LogLine]:
         done = await self._run(argv)
         if done.code != 0:
+            if grep and not done.out.strip() and not done.err.strip():
+                return []  # --grep with no match exits 1 silently
             raise ServerError("The service logs could not be read.", done.err)
         return parse_journal(done.out)
 

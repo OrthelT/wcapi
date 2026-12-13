@@ -8,7 +8,7 @@ from admin_util import settle, text_of
 from wcapi.admin.app import AdminApp
 from wcapi.admin.backend import API_UNIT, SYNC_UNIT, UPDATE_UNIT, ServerError
 from wcapi.admin.screens.home import HomeScreen
-from wcapi.admin.screens.logs import UNREADABLE_TEXT, LogsScreen
+from wcapi.admin.screens.logs import LIMIT_TEXT, UNREADABLE_TEXT, LogsScreen
 from wcapi.admin.sim import SimServer
 
 
@@ -315,3 +315,64 @@ async def test_errors_only_applies_to_polled_lines(tmp_path: Path):
         await screen.poll()
         added = screen.lines[count:]
         assert len(added) == 1 and added[0].endswith("ERROR:    broken")
+
+
+async def test_errors_only_finds_an_error_older_than_the_newest_500_lines(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "ERROR:    this morning")
+    for i in range(600):
+        sim.log(API_UNIT, f"INFO:     GET /api/market/{i} 200")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        assert len(screen.lines) == 500
+        assert app.screen.query_one("#log-limit").display
+        assert text_of(app, "#log-limit") == LIMIT_TEXT == "Showing the newest 500 lines."
+        await pilot.click("#log-errors")
+        await settle(pilot)
+        assert [ln.split("  ", 1)[1] for ln in screen.lines] == ["ERROR:    this morning"]
+        assert not app.screen.query_one("#log-limit").display
+        count = len(screen.lines)
+        await screen.poll()  # follows from the newest line, not from the error
+        assert len(screen.lines) == count
+        sim.log(API_UNIT, "ERROR:    just now")
+        await screen.poll()
+        assert screen.lines[-1].endswith("ERROR:    just now") and len(screen.lines) == count + 1
+
+
+async def test_an_error_logged_during_an_errors_only_reload_shows_once(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    sim.log(API_UNIT, "INFO:     fine")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = await open_logs(pilot)
+        real = sim.journal
+
+        async def journal(units, **kwargs):
+            if kwargs.get("errors_only"):
+                sim.log(API_UNIT, "ERROR:    between the two reads")
+            return await real(units, **kwargs)
+
+        sim.journal = journal  # type: ignore[method-assign]
+        await pilot.click("#log-errors")
+        await settle(pilot)
+        sim.journal = real  # type: ignore[method-assign]
+        await screen.poll()
+        assert [ln.split("  ", 1)[1] for ln in screen.lines] == ["ERROR:    between the two reads"]
+        sim.log(API_UNIT, "ERROR:    later")
+        await screen.poll()
+        assert screen.lines[-1].endswith("ERROR:    later") and len(screen.lines) == 2
+
+
+async def test_layout_with_the_limit_line_fits_80_by_24(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    for i in range(600):
+        sim.log(API_UNIT, f"line {i}")
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_logs(pilot)
+        for selector in ("#log-limit", "#log-view"):
+            region = app.screen.query_one(selector).region
+            assert region.width > 0 and region.height > 0, selector
+            assert region.right <= 80 and region.bottom <= 24, selector
+        assert app.screen.query_one("#log-view", RichLog).region.height >= 8
