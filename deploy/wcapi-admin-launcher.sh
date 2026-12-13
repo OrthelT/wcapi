@@ -7,6 +7,11 @@
 
 HOST=${WCAPI_ADMIN_HOST:-orthel@2.28.108.214}
 
+if ! command -v ssh >/dev/null 2>&1; then
+    echo "ssh is not installed on this computer." >&2
+    exit 1
+fi
+
 # Sent as one fixed command. wcapi-apply is a one-shot, so while it runs systemctl reports it as
 # "activating", which is-active does not count as active; hence the ActiveState check.
 # If the rollback itself fails, "not-put-back" makes the output differ from two "active" lines.

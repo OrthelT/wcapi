@@ -124,11 +124,11 @@ def test_setup_keeps_its_backup_out_of_the_group_writable_folder():
 def test_setup_saves_units_first_and_reloads_right_after_the_settings_move():
     body = SETUP.read_text().split("install_mode() {")[1].split("\n}\n")[0]
     order = [
+        'plain_file "$file" || fail',  # rule and named units checked before anything changes
         'cp -p -- "$UNITS/$name" "$BACKUP/$name"',
         "git config --system --add safe.directory",
         "ln -sfn",
-        "check_settings_files",
-        'place_settings_file "$name"',
+        'move_settings "$ETC" root:wcapi-admin 660',
         'install -m 644 -o root -g root "$file"',
         '"$APP/deploy/48-wcapi-admin.rules" "$RULE"',
         "systemctl daemon-reload",
@@ -139,24 +139,130 @@ def test_setup_saves_units_first_and_reloads_right_after_the_settings_move():
     assert [line.strip() for line in between] == [""]  # nothing can fail in between
 
 
-def test_setup_refuses_a_symlinked_settings_file(tmp_path: Path):
-    etc, old_etc = tmp_path / "wcapi", tmp_path / "etc"
-    etc.mkdir()
-    old_etc.mkdir()
+FAKE_CHOWN = """#!/bin/sh
+printf '%s\\n' "$*" >> "$CHOWN_LOG"
+if [ -n "$PLANT_AT" ] && [ ! -e "$PLANT_AT" ] && [ ! -L "$PLANT_AT" ]; then
+    if [ "$PLANT_TO" = dir ]; then mkdir "$PLANT_AT"; else ln -s "$PLANT_TO" "$PLANT_AT"; fi
+fi
+"""
+
+
+def settings_tree(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+    """A scratch $ETC and $OLD_ETC, with a fake chown that can plant an entry mid-run."""
+    etc, old_etc, bin_dir = tmp_path / "wcapi", tmp_path / "etc", tmp_path / "bin"
+    for folder in (etc, old_etc, bin_dir):
+        folder.mkdir()
+    (bin_dir / "chown").write_text(FAKE_CHOWN)
+    (bin_dir / "chown").chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CHOWN_LOG": str(tmp_path / "chown.log"),
+        "PLANT_AT": "",
+        "PLANT_TO": "",
+    }
+    return etc, old_etc, env
+
+
+def secret_target(tmp_path: Path) -> Path:
     target = tmp_path / "shadow"
     target.write_text("secret")
     target.chmod(0o600)
+    return target
+
+
+def paths(etc: Path, old_etc: Path) -> str:
+    return f'ETC="{etc}"; OLD_ETC="{old_etc}"; trap on_exit EXIT'
+
+
+def test_setup_refuses_a_symlinked_settings_file_and_puts_both_back(tmp_path: Path):
+    etc, old_etc, env = settings_tree(tmp_path)
+    target = secret_target(tmp_path)
     (etc / "esi-api.env").symlink_to(target)
     (etc / "wcapi-sync.env").write_text("T=1")
-    paths = f'ETC="{etc}"; OLD_ETC="{old_etc}"'
-    install = with_setup(f"{paths}; check_settings_files")
-    assert install.returncode == 1 and "is not a plain file" in install.stderr
-    install = with_setup(f"{paths}; place_settings_file esi-api.env")
-    assert install.returncode == 1 and "is not a plain file" in install.stderr
-    undo = with_setup(f"{paths}; restore_settings_file esi-api.env")
-    assert undo.returncode == 1 and "is not a plain file" in undo.stderr
-    assert (old_etc / "esi-api.env").is_symlink()  # moved, then left alone
+    for args in ['"$ETC" root:wcapi-admin 660', '"$OLD_ETC" root:root 600']:
+        done = with_setup(f"{paths(etc, old_etc)}; move_settings {args}", env)
+        assert done.returncode == 1 and "is not a plain file" in done.stderr
+        assert (etc / "esi-api.env").is_symlink()  # both back where they were
+        assert (etc / "wcapi-sync.env").read_text() == "T=1"
+        assert sorted(p.name for p in old_etc.iterdir()) == []
+    assert not Path(env["CHOWN_LOG"]).exists()  # refused before any chown
     assert target.stat().st_mode & 0o777 == 0o600 and target.read_text() == "secret"
+
+
+def test_setup_rerun_never_follows_a_link_swapped_in_during_the_fixup(tmp_path: Path):
+    etc, old_etc, env = settings_tree(tmp_path)
+    target = secret_target(tmp_path)
+    for name in ("esi-api.env", "wcapi-sync.env"):
+        (etc / name).write_text(f"{name}=1")  # owned by the member after a save in the tool
+        (etc / name).chmod(0o640)
+    env = {**env, "PLANT_AT": str(etc / "esi-api.env"), "PLANT_TO": str(target)}
+    done = with_setup(f'{paths(etc, old_etc)}; move_settings "$ETC" root:wcapi-admin 660', env)
+    assert done.returncode == 0, done.stderr
+    assert target.stat().st_mode & 0o777 == 0o600 and target.read_text() == "secret"
+    for name in ("esi-api.env", "wcapi-sync.env"):
+        assert not (etc / name).is_symlink() and (etc / name).read_text() == f"{name}=1"
+        assert (etc / name).stat().st_mode & 0o777 == 0o660
+    assert str(etc) not in Path(env["CHOWN_LOG"]).read_text()  # only staged copies in $OLD_ETC
+
+
+def test_setup_fresh_move_replaces_a_planted_link_and_refuses_a_planted_folder(tmp_path: Path):
+    etc, old_etc, env = settings_tree(tmp_path)
+    trap_dir = tmp_path / "member-dir"
+    trap_dir.mkdir()
+    for name in ("esi-api.env", "wcapi-sync.env"):
+        (old_etc / name).write_text(f"{name}=1")
+    (etc / "esi-api.env.bak").write_text("revoked token")
+    link = {**env, "PLANT_AT": str(etc / "esi-api.env"), "PLANT_TO": str(trap_dir)}
+    done = with_setup(f'{paths(etc, old_etc)}; move_settings "$ETC" root:wcapi-admin 660', link)
+    assert done.returncode == 0, done.stderr
+    assert list(trap_dir.iterdir()) == []
+    assert (etc / "esi-api.env").read_text() == "esi-api.env=1"
+    assert not (etc / "esi-api.env").is_symlink()
+    assert not (etc / "esi-api.env.bak").exists()
+
+    for name in ("esi-api.env", "wcapi-sync.env"):
+        (etc / name).rename(old_etc / name)
+    folder = {**env, "PLANT_AT": str(etc / "esi-api.env"), "PLANT_TO": "dir"}
+    done = with_setup(f'{paths(etc, old_etc)}; move_settings "$ETC" root:wcapi-admin 660', folder)
+    assert done.returncode != 0
+    assert list((etc / "esi-api.env").iterdir()) == []  # nothing moved into the folder
+    assert (old_etc / "esi-api.env").read_text() == "esi-api.env=1"  # put back by the trap
+
+
+def test_setup_recovers_a_staged_file_left_by_a_cut_off_run(tmp_path: Path):
+    etc, old_etc, env = settings_tree(tmp_path)
+    (old_etc / ".esi-api.env.wcapi-setup").write_text("A=1")
+    (etc / "wcapi-sync.env").write_text("T=1")
+    done = with_setup(f"{paths(etc, old_etc)}; recover_staged", env)
+    assert done.returncode == 0, done.stderr
+    assert (old_etc / "esi-api.env").read_text() == "A=1"
+    (old_etc / ".wcapi-sync.env.wcapi-setup").write_text("T=0")
+    done = with_setup(f"{paths(etc, old_etc)}; recover_staged", env)
+    assert done.returncode == 1 and "ask for help" in done.stderr
+
+
+def test_setup_runs_when_bash_finds_it_on_path(tmp_path: Path):
+    env = {**os.environ, "PATH": f"{DEPLOY}:{os.environ['PATH']}"}
+    done = subprocess.run(
+        ["bash", SETUP.name], cwd=tmp_path, env=env, capture_output=True, text=True
+    )
+    if os.geteuid() == 0:
+        pytest.skip("running as root")
+    assert done.returncode == 1 and "Run this with sudo." in done.stderr
+
+
+def test_launcher_says_when_ssh_is_missing(tmp_path: Path):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sh = shutil.which("sh")
+    assert sh is not None
+    (bin_dir / "sh").symlink_to(sh)
+    done = subprocess.run(
+        ["sh", str(LAUNCHER)], env={"PATH": str(bin_dir)}, capture_output=True, text=True
+    )
+    assert done.returncode == 1
+    assert done.stderr.strip() == "ssh is not installed on this computer."
 
 
 FAKE_SYSTEMCTL = """#!/bin/sh
@@ -197,3 +303,9 @@ def test_setup_says_how_to_continue_after_ctrl_c():
     assert done.returncode == 130
     assert "stopped before it finished; run it again" in done.stderr
     assert "read the error above" not in done.stderr
+
+
+def test_setup_undo_reloads_right_after_the_settings_move_and_checks_rule_units():
+    text = SETUP.read_text()
+    assert 'move_settings "$OLD_ETC" root:root 600\n    systemctl daemon-reload\n' in text
+    assert '"${SERVICES[@]/#/$APP/deploy/}" "${ONE_SHOTS[@]/#/$APP/deploy/}"' in text

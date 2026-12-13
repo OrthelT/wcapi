@@ -27,6 +27,9 @@ MODE=install
 USER_NAME=""
 STEP="starting"
 REPORTED=0
+# Settings files this run has renamed into root-only $OLD_ETC and not yet put in place:
+# name -> where each came from, so a stop can put them back.
+declare -A ORIGIN=()
 
 say() { printf '%s\n' "$*"; }
 
@@ -47,6 +50,7 @@ usage() {
 on_exit() {
     local status=$? again
     again="sudo $SELF${ARGS[*]:+ ${ARGS[*]}}"
+    unstage
     if ((status == 0 || REPORTED == 1)); then
         return
     fi
@@ -100,54 +104,73 @@ check_server() {
     [[ -d $(dirname "$RULE") ]] || fail "Can't find $(dirname "$RULE"). Is polkit installed?"
 }
 
-# Refuses, before any settings file moves, if a settings file is not a plain file.
-check_settings_files() {
+staged() { printf '%s/.%s.wcapi-setup' "$OLD_ETC" "$1"; }
+
+# Puts every file this run staged back where it came from. Never stops the script.
+unstage() {
+    local name
+    for name in "${!ORIGIN[@]}"; do
+        if [[ -e $(staged "$name") ]]; then
+            mv -T -- "$(staged "$name")" "${ORIGIN[$name]}" 2>/dev/null || true
+        fi
+    done
+    ORIGIN=()
+}
+
+# A run cut off without its exit trap (power loss, kill -9) can leave a staged file behind.
+# If it is the only copy it goes back to $OLD_ETC, from where either mode carries on normally.
+recover_staged() {
     local name
     for name in "${SETTINGS[@]}"; do
-        if [[ -e $ETC/$name || -L $ETC/$name ]]; then
-            plain_file "$ETC/$name" ||
-                fail "$ETC/$name is not a plain file (someone may have replaced it), so setup stopped without changing it; ask for help."
-        else
-            plain_file "$OLD_ETC/$name" ||
-                fail "$OLD_ETC/$name is not a plain file, so setup stopped without changing it; ask for help."
+        [[ -e $(staged "$name") ]] || continue
+        if [[ -e $ETC/$name || -L $ETC/$name || -e $OLD_ETC/$name || -L $OLD_ETC/$name ]]; then
+            fail "$(staged "$name") is left over from an earlier run that was cut off, but $name exists too; ask for help."
         fi
+        mv -T -- "$(staged "$name")" "$OLD_ETC/$name"
+        say "Put $name back in $OLD_ETC; an earlier run was cut off while moving it."
     done
 }
 
-# Puts one settings file in $ETC as root:wcapi-admin 660. A fresh file is fixed up while it is
-# still in root-only $OLD_ETC, then renamed in; an old .bak beside it could bring back a token
-# that was revoked while setup was undone, so it goes.
-place_settings_file() {
-    local name=$1
-    if [[ ! -e $ETC/$name && ! -L $ETC/$name ]]; then
-        chown root:wcapi-admin "$OLD_ETC/$name"
-        chmod 660 "$OLD_ETC/$name"
-        mv -- "$OLD_ETC/$name" "$ETC/$name"
-        rm -f -- "$ETC/$name.bak"
-        return
+# Moves both settings files to folder $1 with owner $2 and mode $3. Each file is renamed into
+# root-only $OLD_ETC first (a rename moves the entry and never follows a link), checked and fixed
+# there, then renamed into place with mv -T, which replaces a planted link and refuses a planted
+# folder. If either file is not a plain file, both go back where they were and the script stops,
+# so nothing that can fail sits between the first file landing and the caller's daemon-reload.
+move_settings() {
+    local dest=$1 owner=$2 mode=$3 name bad=""
+    for name in "${SETTINGS[@]}"; do
+        if [[ -e $ETC/$name || -L $ETC/$name ]]; then
+            ORIGIN[$name]=$ETC/$name
+        elif [[ -e $OLD_ETC/$name || -L $OLD_ETC/$name ]]; then
+            ORIGIN[$name]=$OLD_ETC/$name
+        else
+            unstage
+            fail "Can't find $ETC/$name or $OLD_ETC/$name, so the script stopped without changing the settings; ask for help."
+        fi
+        mv -T -- "${ORIGIN[$name]}" "$(staged "$name")"
+    done
+    for name in "${SETTINGS[@]}"; do
+        if ! plain_file "$(staged "$name")"; then
+            bad=${ORIGIN[$name]}
+        fi
+    done
+    if [[ -n $bad ]]; then
+        unstage
+        fail "$bad is not a plain file (someone may have replaced it), so the script stopped without changing it; ask for help."
     fi
-    plain_file "$ETC/$name" ||
-        fail "$ETC/$name is not a plain file (someone may have replaced it), so setup stopped without changing it; ask for help."
-    if [[ $(stat -c '%U:%G %a' -- "$ETC/$name") != "root:wcapi-admin 660" ]]; then
-        chown -h root:wcapi-admin "$ETC/$name"
-        chmod 660 "$ETC/$name"
-    fi
-}
-
-# Moves one settings file back to root-only $OLD_ETC as root:root 600. The check comes after the
-# move, where no group member can swap the file any more.
-restore_settings_file() {
-    local name=$1
-    if [[ -e $ETC/$name || -L $ETC/$name ]]; then
-        mv -f -- "$ETC/$name" "$OLD_ETC/$name"
-    fi
-    if [[ ! -e $OLD_ETC/$name && ! -L $OLD_ETC/$name ]]; then
-        fail "Can't find $ETC/$name or $OLD_ETC/$name, so the services can't start; ask for help."
-    fi
-    plain_file "$OLD_ETC/$name" ||
-        fail "$OLD_ETC/$name is not a plain file (someone may have replaced it), so undo stopped without changing it; ask for help."
-    chown root:root "$OLD_ETC/$name"
-    chmod 600 "$OLD_ETC/$name"
+    for name in "${SETTINGS[@]}"; do
+        # A file coming in fresh from $OLD_ETC: an old .bak beside it could bring back a token
+        # that was revoked while setup was undone.
+        if [[ $dest == "$ETC" && ${ORIGIN[$name]} == "$OLD_ETC/$name" ]]; then
+            rm -f -- "$ETC/$name.bak" 2>/dev/null || true
+        fi
+        chown "$owner" "$(staged "$name")"
+        chmod "$mode" "$(staged "$name")"
+    done
+    for name in "${SETTINGS[@]}"; do
+        mv -T -- "$(staged "$name")" "$dest/$name"
+    done
+    ORIGIN=()
 }
 
 # An update or put-back running now would reinstall service files behind this script's back.
@@ -211,8 +234,9 @@ install_mode() {
         [[ ! -e $APP/deploy/48-wcapi-admin.rules && ! -L $APP/deploy/48-wcapi-admin.rules ]]; then
         fail "The latest version on GitHub does not include wcapi-admin yet; merge it into main first, then run this again."
     fi
-    plain_file "$APP/deploy/48-wcapi-admin.rules" ||
-        fail "$APP/deploy/48-wcapi-admin.rules is not a plain file, so setup stopped; ask for help."
+    for file in "$APP/deploy/48-wcapi-admin.rules" "${SERVICES[@]/#/$APP/deploy/}" "${ONE_SHOTS[@]/#/$APP/deploy/}"; do
+        plain_file "$file" || fail "$file is missing or is not a plain file, so setup stopped; ask for help."
+    done
 
     STEP="setting up the group wcapi-admin"
     groupadd -f wcapi-admin
@@ -249,10 +273,7 @@ install_mode() {
     # rule is in place and a job's file is missing, a member could start a transient unit with
     # that job's name.
     STEP="moving the settings files"
-    check_settings_files
-    for name in "${SETTINGS[@]}"; do
-        place_settings_file "$name"
-    done
+    move_settings "$ETC" root:wcapi-admin 660
     STEP="installing the service files and the permission rule"
     for file in "$APP"/deploy/*.service; do
         if plain_file "$file"; then
@@ -302,9 +323,7 @@ undo_mode() {
     say "The previous service files are back and the wcapi-admin jobs are removed."
 
     STEP="moving the settings files back"
-    for name in "${SETTINGS[@]}"; do
-        restore_settings_file "$name"
-    done
+    move_settings "$OLD_ETC" root:root 600
     systemctl daemon-reload
     say "The settings files are back in $OLD_ETC, readable by root only."
 
@@ -337,6 +356,7 @@ main() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     cd /
+    recover_staged
     if [[ $MODE == undo ]]; then
         undo_mode
     else
@@ -346,6 +366,6 @@ main() {
 
 # Everything above is only definitions, so bash has read the whole file before step 1 pulls
 # a new copy of it. Sourcing the file (the tests do) defines the functions without running.
-if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+if ! (return 0 2>/dev/null); then
     main "$@"
 fi
