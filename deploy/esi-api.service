@@ -8,7 +8,7 @@ Type=exec
 User=api
 Group=api
 WorkingDirectory=/opt/esi-api/app
-EnvironmentFile=/etc/esi-api.env
+EnvironmentFile=/etc/wcapi/esi-api.env
 # Listens on loopback only; Caddy terminates TLS and proxies to it.
 ExecStart=/opt/esi-api/app/.venv/bin/uvicorn wcapi.api.main:app --host 127.0.0.1 --port 8000 --workers 2
 Restart=on-failure

@@ -1,0 +1,16 @@
+[Unit]
+Description=wcapi admin: check GitHub for a new version
+
+[Service]
+Type=oneshot
+User=api
+Group=api
+WorkingDirectory=/opt/esi-api/app
+ExecStart=/usr/bin/git fetch --quiet origin main
+TimeoutStartSec=60
+UMask=0027
+ProtectSystem=strict
+ReadWritePaths=/opt/esi-api
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

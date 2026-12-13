@@ -1,0 +1,11 @@
+[Unit]
+Description=wcapi admin: install service files and restart the services
+
+# Runs as root. Started only by systemd, through OnSuccess= of wcapi-update and wcapi-rollback;
+# the polkit rule does not let anyone start it directly. Fixed commands only.
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find /opt/esi-api/app/deploy -maxdepth 1 -name "*.service" -exec /usr/bin/install -m 644 -o root -g root -t /etc/systemd/system {} +
+ExecStart=/usr/bin/systemctl daemon-reload
+ExecStart=/usr/bin/systemctl restart wcapi-sync.service esi-api.service
+TimeoutStartSec=120

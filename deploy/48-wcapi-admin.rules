@@ -1,0 +1,20 @@
+// Installed as /etc/polkit-1/rules.d/48-wcapi-admin.rules by deploy/wcapi-setup.sh.
+// Lets members of group wcapi-admin run the wcapi-admin jobs without a password:
+// start or restart the two services, and start three fixed one-shot jobs. Nothing else.
+polkit.addRule(function (action, subject) {
+    if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+        !subject.isInGroup("wcapi-admin")) {
+        return polkit.Result.NOT_HANDLED;
+    }
+    var unit = action.lookup("unit");
+    var verb = action.lookup("verb");
+    var services = ["esi-api.service", "wcapi-sync.service"];
+    var jobs = ["wcapi-fetch.service", "wcapi-update.service", "wcapi-rollback.service"];
+    if (services.indexOf(unit) >= 0 && (verb === "start" || verb === "restart")) {
+        return polkit.Result.YES;
+    }
+    if (jobs.indexOf(unit) >= 0 && verb === "start") {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

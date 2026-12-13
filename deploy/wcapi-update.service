@@ -1,0 +1,23 @@
+[Unit]
+Description=wcapi admin: update to the latest version on GitHub main
+OnSuccess=wcapi-apply.service
+
+[Service]
+Type=oneshot
+User=api
+Group=api
+WorkingDirectory=/opt/esi-api/app
+Environment=UV_PYTHON_INSTALL_DIR=/opt/esi-api/python UV_PYTHON_PREFERENCE=only-managed
+# Stops here if tracked files were edited on the server: the update never discards them.
+ExecStart=/usr/bin/git diff --quiet HEAD
+ExecStart=/usr/bin/git fetch --quiet origin main
+ExecStart=/usr/bin/git update-ref refs/wcapi/previous HEAD
+ExecStart=/usr/bin/git merge --ff-only origin/main
+ExecStart=/usr/local/bin/uv sync --frozen --no-dev --compile-bytecode
+TimeoutStartSec=600
+UMask=0027
+ProtectSystem=strict
+ReadWritePaths=/opt/esi-api
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true

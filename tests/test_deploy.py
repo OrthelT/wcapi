@@ -1,0 +1,75 @@
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from wcapi import tokens
+from wcapi.admin import backend
+
+DEPLOY = Path(__file__).parent.parent / "deploy"
+ONE_SHOTS = ["wcapi-fetch", "wcapi-update", "wcapi-rollback", "wcapi-apply"]
+
+
+def unit(name: str) -> str:
+    return (DEPLOY / f"{name}.service").read_text()
+
+
+def test_services_read_settings_from_etc_wcapi():
+    assert re.findall(r"^EnvironmentFile=(.*)$", unit("esi-api"), re.M) == [
+        "/etc/wcapi/esi-api.env"
+    ]
+    assert re.findall(r"^EnvironmentFile=(.*)$", unit("wcapi-sync"), re.M) == [
+        "/etc/wcapi/esi-api.env",
+        "/etc/wcapi/wcapi-sync.env",
+    ]
+    assert tokens.DEFAULT_ENV_FILE == Path("/etc/wcapi/esi-api.env")
+
+
+@pytest.mark.parametrize("name", ONE_SHOTS)
+def test_one_shots_have_a_timeout_and_take_no_parameters(name: str):
+    text = unit(name)
+    assert "Type=oneshot" in text and re.search(r"^TimeoutStartSec=\d+$", text, re.M)
+    assert "%" not in text and "@" not in name
+    assert "[Install]" not in text  # never enabled; only started on request
+
+
+def test_only_apply_runs_as_root_and_only_systemd_starts_it():
+    for name in ["wcapi-fetch", "wcapi-update", "wcapi-rollback"]:
+        assert "User=api" in unit(name)
+    assert "User=" not in unit("wcapi-apply")
+    for name in ["wcapi-update", "wcapi-rollback"]:
+        assert "OnSuccess=wcapi-apply.service" in unit(name)
+    assert "wcapi-apply" not in (DEPLOY / "48-wcapi-admin.rules").read_text()
+
+
+def test_apply_uses_fixed_commands_only():
+    commands = re.findall(r"^ExecStart=(\S+)", unit("wcapi-apply"), re.M)
+    assert commands == ["/usr/bin/find", "/usr/bin/systemctl", "/usr/bin/systemctl"]
+    assert "/bin/sh" not in unit("wcapi-apply") and "bash" not in unit("wcapi-apply")
+
+
+def test_update_never_discards_local_changes():
+    text = unit("wcapi-update") + unit("wcapi-rollback")
+    assert "--hard" not in text and "clean" not in text and "--ff-only" in text
+
+
+def test_polkit_rule_names_exactly_the_units_the_tool_uses():
+    rule = (DEPLOY / "48-wcapi-admin.rules").read_text()
+    assert set(re.findall(r'"([\w-]+\.service)"', rule)) == {
+        backend.API_UNIT,
+        backend.SYNC_UNIT,
+        backend.FETCH_UNIT,
+        backend.UPDATE_UNIT,
+        backend.ROLLBACK_UNIT,
+    }
+    assert set(re.findall(r'verb === "(\w+)"', rule)) == {"start", "restart"}
+    assert 'subject.isInGroup("wcapi-admin")' in rule
+    assert "polkit.Result.NO" not in rule.replace("NOT_HANDLED", "")
+
+
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
+def test_units_pass_systemd_analyze_verify():
+    done = subprocess.run([str(DEPLOY / "verify-units.sh")], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

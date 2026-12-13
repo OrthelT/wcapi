@@ -15,3 +15,4 @@ jobs:
       - run: uv run pyright
       # includes tests/test_openapi.py: fails if openapi.json is stale
       - run: uv run pytest
+      - run: deploy/verify-units.sh

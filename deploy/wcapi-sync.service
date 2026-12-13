@@ -8,9 +8,9 @@ Type=exec
 User=api
 Group=api
 WorkingDirectory=/opt/esi-api/app
-EnvironmentFile=/etc/esi-api.env
+EnvironmentFile=/etc/wcapi/esi-api.env
 # Turso Cloud URL and token. Only this unit reads it, so the API never sees the token.
-EnvironmentFile=/etc/wcapi-sync.env
+EnvironmentFile=/etc/wcapi/wcapi-sync.env
 # One process only: it is the sole writer of the replica.
 ExecStart=/opt/esi-api/app/.venv/bin/wcapi-sync
 Restart=on-failure
