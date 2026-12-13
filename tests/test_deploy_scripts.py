@@ -309,3 +309,39 @@ def test_setup_undo_reloads_right_after_the_settings_move_and_checks_rule_units(
     text = SETUP.read_text()
     assert 'move_settings "$OLD_ETC" root:root 600\n    systemctl daemon-reload\n' in text
     assert '"${SERVICES[@]/#/$APP/deploy/}" "${ONE_SHOTS[@]/#/$APP/deploy/}"' in text
+
+
+def test_setup_puts_back_a_staged_dangling_link(tmp_path: Path):
+    etc, old_etc, env = settings_tree(tmp_path)
+    staged = old_etc / ".esi-api.env.wcapi-setup"
+    staged.symlink_to(tmp_path / "gone")
+    done = with_setup(f"{paths(etc, old_etc)}; recover_staged", env)
+    assert done.returncode == 0, done.stderr
+    assert (old_etc / "esi-api.env").is_symlink() and not staged.is_symlink()
+
+    (old_etc / "esi-api.env").rename(staged)
+    snippet = f'{paths(etc, old_etc)}; ORIGIN[esi-api.env]="$ETC/esi-api.env"; unstage'
+    done = with_setup(snippet, env)
+    assert done.returncode == 0, done.stderr
+    assert (etc / "esi-api.env").is_symlink() and not staged.is_symlink()
+
+
+def undo_with_saved_unit(tmp_path: Path, unit_text: str) -> subprocess.CompletedProcess[str]:
+    backup, rule = tmp_path / "backup", tmp_path / "48-wcapi-admin.rules"
+    backup.mkdir(parents=True)
+    (backup / "esi-api.service").write_text(unit_text)
+    rule.write_text("rule")
+    # Stands in for the first step that touches the server, to show the check let undo through.
+    stop = "check_no_job_running() { exit 7; }"
+    return with_setup(f'BACKUP="{backup}"; RULE="{rule}"; {stop}; undo_mode')
+
+
+def test_undo_refuses_on_a_server_deployed_fresh(tmp_path: Path):
+    fresh = "[Service]\nEnvironmentFile=/etc/wcapi/esi-api.env\n"
+    done = undo_with_saved_unit(tmp_path, fresh)
+    assert done.returncode == 1
+    assert "from the start" in done.stderr and "undo changed nothing" in done.stderr
+    assert (tmp_path / "48-wcapi-admin.rules").exists()
+
+    migrated = "[Service]\nEnvironmentFile=/etc/esi-api.env\n"
+    assert undo_with_saved_unit(tmp_path / "old", migrated).returncode == 7

@@ -228,7 +228,7 @@ the previous version, a second run of the script brings back the version you put
 
 ### Undo
 
-Use undo only on a server that setup migrated from the old layout. On a server deployed fresh from this README, the saved service files already read `/etc/wcapi`, so undo would move the settings to `/etc` and the services would not start. Do not use undo there.
+Use undo only on a server that setup migrated from the old layout. On a server deployed fresh from this README, the saved service files already read `/etc/wcapi`, so there is nothing to go back to: undo says so and changes nothing.
 
 ```bash
 sudo /opt/esi-api/app/deploy/wcapi-setup.sh --undo

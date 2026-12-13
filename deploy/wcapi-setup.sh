@@ -110,7 +110,7 @@ staged() { printf '%s/.%s.wcapi-setup' "$OLD_ETC" "$1"; }
 unstage() {
     local name
     for name in "${!ORIGIN[@]}"; do
-        if [[ -e $(staged "$name") ]]; then
+        if [[ -e $(staged "$name") || -L $(staged "$name") ]]; then
             mv -T -- "$(staged "$name")" "${ORIGIN[$name]}" 2>/dev/null || true
         fi
     done
@@ -122,7 +122,7 @@ unstage() {
 recover_staged() {
     local name
     for name in "${SETTINGS[@]}"; do
-        [[ -e $(staged "$name") ]] || continue
+        [[ -e $(staged "$name") || -L $(staged "$name") ]] || continue
         if [[ -e $ETC/$name || -L $ETC/$name || -e $OLD_ETC/$name || -L $OLD_ETC/$name ]]; then
             fail "$(staged "$name") is left over from an earlier run that was cut off, but $name exists too; ask for help."
         fi
@@ -301,6 +301,11 @@ undo_mode() {
     if [[ ! -e $BACKUP/esi-api.service ]]; then
         say "Nothing to undo."
         exit 0
+    fi
+    # A server deployed fresh had its settings in $ETC from the start: putting its saved service
+    # files back and moving the settings to $OLD_ETC would leave both services unable to start.
+    if grep -q "^EnvironmentFile=$ETC/" "$BACKUP/esi-api.service"; then
+        fail "This server had its settings in $ETC from the start, so there is no older setup to go back to; undo changed nothing."
     fi
     check_no_job_running
 
