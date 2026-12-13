@@ -1,6 +1,7 @@
 import asyncio
 from pathlib import Path
 
+import pytest
 from textual.widgets import Input, RadioButton
 
 from admin_util import settle, text_of
@@ -190,6 +191,22 @@ async def test_unreadable_interval_opens_and_save_repairs_it(tmp_path: Path):
         await settle(pilot)
         assert sim.restarts == [(SYNC_UNIT,)]
         assert text_of(app, "#settings-error") == ""
+    assert value(sim.sync_env, "WCAPI_SYNC_INTERVAL_MINUTES") == "5"
+
+
+@pytest.mark.parametrize("text", ["nan", "inf", "1e400"])
+async def test_non_finite_interval_opens_and_save_repairs_it(tmp_path: Path, text: str):
+    sim = SimServer(tmp_path)
+    set_value(sim.sync_env, "WCAPI_SYNC_INTERVAL_MINUTES", text)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_settings(pilot)
+        assert isinstance(app.screen, SettingsScreen)
+        assert app.screen.query_one("#interval", Input).value == "5"
+        await pilot.click("#settings-save")
+        await pilot.pause()
+        await pilot.click("#confirm-yes")
+        await settle(pilot)
     assert value(sim.sync_env, "WCAPI_SYNC_INTERVAL_MINUTES") == "5"
 
 
@@ -412,3 +429,68 @@ async def test_every_control_fits_80_by_24(tmp_path: Path):
             region = app.screen.query_one(f"#{ident}").region
             assert region.width > 0 and region.height > 0, ident
             assert region.right <= size[0] and region.bottom <= size[1], (ident, region)
+
+
+async def test_server_error_before_the_write_offers_no_put_back(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_settings(pilot)
+
+        async def refuse(name):
+            raise ServerError("Could not read the service.", "line one")
+
+        sim.unit = refuse  # type: ignore[method-assign]
+        app.screen.query_one("#interval", Input).value = "9"
+        await pilot.click("#settings-save")
+        await pilot.pause()
+        await pilot.click("#confirm-yes")
+        await settle(pilot)
+        assert text_of(app, "#result") == "Could not read the service."
+        assert app.screen.query_one("#result").has_class("failed")
+        assert not app.screen.query("#put-back")
+        assert isinstance(app.screen, SettingsScreen)
+    assert value(sim.sync_env, "WCAPI_SYNC_INTERVAL_MINUTES") is None  # nothing was written
+    assert sim.restarts == []
+
+
+async def test_replace_then_save_with_nothing_typed_leaves_the_credential_alone(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    secret = value(sim.sync_env, "WCAPI_TURSO_AUTH_TOKEN")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_settings(pilot)
+        await pilot.click("#credential-replace")
+        app.screen.query_one("#interval", Input).value = "9"
+        await pilot.click("#settings-save")
+        await pilot.pause()
+        error = app.screen_stack[-2].query_one("#settings-error")
+        assert "blank" not in str(error.render())
+        await pilot.click("#confirm-yes")
+        await settle(pilot)
+        assert sim.restarts == [(SYNC_UNIT,)]
+    assert value(sim.sync_env, "WCAPI_TURSO_AUTH_TOKEN") == secret
+    assert value(sim.sync_env, "WCAPI_SYNC_INTERVAL_MINUTES") == "9"
+
+
+async def test_copy_and_cut_from_the_credential_field_leave_the_secret_off_the_clipboard(
+    tmp_path: Path,
+):
+    sim = SimServer(tmp_path)
+    secret = "very-secret-credential-123"
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_settings(pilot)
+        await pilot.click("#credential-replace")
+        field = app.screen.query_one("#credential", Input)
+        field.value = secret
+        field.focus()
+        await pilot.pause()
+        field.action_select_all()
+        await pilot.press("ctrl+c")
+        await pilot.press("ctrl+x")
+        field.action_copy()
+        field.action_cut()
+        await pilot.pause()
+        assert secret not in app.clipboard
+        assert field.value == secret  # cut removed nothing either

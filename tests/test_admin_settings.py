@@ -125,6 +125,18 @@ def test_parse_credential_rejects_interior_whitespace(text: str):
     assert "abc" not in str(info.value)
 
 
+@pytest.mark.parametrize("text", ["nan", "inf", "-inf", "1e400"])
+def test_load_forgiving_treats_non_finite_intervals_as_unreadable(sim: SimServer, text: str):
+    envfile.write_lines(
+        sim.sync_env,
+        envfile.set_value(envfile.read_lines(sim.sync_env), "WCAPI_SYNC_INTERVAL_MINUTES", text),
+    )
+    with pytest.raises(settings.SettingsError, match="WCAPI_SYNC_INTERVAL_MINUTES"):
+        settings.load(sim.api_env, sim.sync_env)
+    view, bad = settings.load_forgiving(sim.api_env, sim.sync_env)
+    assert bad == ("WCAPI_SYNC_INTERVAL_MINUTES",) and view.interval_minutes == 5
+
+
 def test_load_forgiving_matches_load_when_nothing_is_wrong(sim: SimServer):
     view, bad = settings.load_forgiving(sim.api_env, sim.sync_env)
     assert view == settings.load(sim.api_env, sim.sync_env) and bad == ()

@@ -34,6 +34,16 @@ UNREADABLE = "A setting could not be read. Check the values and press Save to re
 PAUSES = {SYNC_UNIT: SYNC_PAUSE, API_UNIT: API_PAUSE}
 
 
+class SecretInput(Input):
+    """A password field whose contents can never be copied out: the credential is not read back."""
+
+    def action_copy(self) -> None:
+        """Do nothing: copying would put the secret on the clipboard."""
+
+    def action_cut(self) -> None:
+        """Do nothing: cutting would put the secret on the clipboard."""
+
+
 def _minutes(value: float) -> str:
     return str(int(value)) if value == int(value) else str(value)
 
@@ -70,7 +80,7 @@ class SettingsScreen(Screen[None]):
                 yield Button("Replace", id="credential-replace", compact=True)
             with Horizontal(classes="row"):
                 yield Static("", classes="label wide")
-                yield Input(
+                yield SecretInput(
                     id="credential", password=True, compact=True, placeholder="New credential"
                 )
             with Horizontal(classes="row"):
@@ -170,7 +180,8 @@ class SettingsScreen(Screen[None]):
                 if any_origin
                 else settings.parse_origins(self.query_one("#origins", Input).value)
             )
-            credential = None if typed is None else settings.parse_credential(typed)
+            # A revealed but empty field means the credential is not being changed.
+            credential = settings.parse_credential(typed) if typed else None
         except settings.SettingsError as error:
             self._show_error(str(error))
             return
@@ -211,15 +222,23 @@ class SettingsScreen(Screen[None]):
         panel.show_working("Saving the settings…")
         server = self.server
         actions: tuple[tuple[str, str], ...] = ()
+        written = False
+
+        def write() -> None:
+            nonlocal written
+            written = True
+            settings.write(edits)
+
         try:
-            _, result = await apply_and_check(server, files, units, lambda: settings.write(edits))
+            _, result = await apply_and_check(server, files, units, write)
         except NotPermitted:
             self._busy = False
             admin_app(self).setup_incomplete(NOT_PERMITTED)
             return
         except ServerError as error:
             result = HealthResult(False, error.summary, tuple(error.details.splitlines()))
-            actions = (PUT_BACK,)
+            # Put-back only makes sense once the files were touched.
+            actions = (PUT_BACK,) if written else ()
         else:
             if not result.ok:
                 actions = (PUT_BACK,)

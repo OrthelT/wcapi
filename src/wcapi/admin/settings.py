@@ -1,6 +1,7 @@
 """The few settings the admin tool shows: read them, validate input, write only what changed."""
 
 import json
+import math
 import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
@@ -47,9 +48,12 @@ def _read_origins(raw: str | None) -> tuple[bool, tuple[str, ...]]:
 
 def _read_interval(raw: str | None) -> float:
     try:
-        return float(raw) if raw else DEFAULT_INTERVAL_MINUTES
+        value = float(raw) if raw else DEFAULT_INTERVAL_MINUTES
     except ValueError:
         raise SettingsError(f"{INTERVAL_KEY} is not a number.") from None
+    if not math.isfinite(value):  # float() accepts "nan", "inf" and "1e400"
+        raise SettingsError(f"{INTERVAL_KEY} is not a number.")
+    return value
 
 
 def load(api_env: Path, sync_env: Path) -> SettingsView:

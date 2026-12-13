@@ -307,8 +307,11 @@ class TokensScreen(Screen[None]):
         server = self.server
         actions: tuple[tuple[str, str], ...] = ()
         issued: list[str] = []  # the write's return value, kept even if the restart fails
+        written = False
 
         def capture() -> str | None:
+            nonlocal written
+            written = True
             value = write()
             if value is not None:
                 issued.append(value)
@@ -327,7 +330,8 @@ class TokensScreen(Screen[None]):
             # A change that was written may have issued a token; it is valid, so show it.
             token = issued[0] if issued else None
             result = HealthResult(False, error.summary, tuple(error.details.splitlines()))
-            actions = (PUT_BACK,)
+            # Put-back only makes sense once the file was touched.
+            actions = (PUT_BACK,) if written else ()
         else:
             if not result.ok:
                 actions = (PUT_BACK,)

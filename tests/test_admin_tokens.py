@@ -355,3 +355,24 @@ async def test_new_form_keeps_the_creating_wording(tmp_path: Path):
         await pilot.pause()
         texts = [text_of(app, f"#{w.id}") for w in app.screen.query("Static") if w.id]
         assert "Creating a token restarts the API (about 2 seconds)." in texts
+
+
+async def test_server_error_before_the_write_offers_no_put_back(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await open_tokens(pilot)
+
+        async def refuse(name):
+            raise ServerError("Could not read the service.", "line one")
+
+        sim.unit = refuse  # type: ignore[method-assign]
+        await pilot.press("n")
+        await pilot.pause()
+        app.screen.query_one("#token-name", Input).value = "dave"
+        await pilot.click("#token-save")
+        await settle(pilot)
+        assert isinstance(app.screen, TokensScreen)
+        assert text_of(app, "#result") == "Could not read the service."
+        assert not app.screen.query("#put-back")
+    assert "dave" not in sim.api_env.read_text()
