@@ -89,6 +89,8 @@ Added 'alice-frontend' with features: DOCTRINES MARKETS
 Token: 3q2-Xv...
 ```
 
+### Local development
+
 On your workstation, point the command at the repo's `.env` with `--env-file`, then restart
 uvicorn:
 

@@ -150,8 +150,11 @@ describes its menu.
 On your workstation, install the launcher once. Run this from a checkout of the repo:
 
 ```bash
+mkdir -p ~/.local/bin
 install -m 755 deploy/wcapi-admin-launcher.sh ~/.local/bin/wcapi-admin
 ```
+
+If `wcapi-admin` then says "command not found", the folder `~/.local/bin` is not on your PATH. Add it to your PATH, then open a new terminal.
 
 Then type `wcapi-admin`. The launcher opens an SSH session to `orthel@2.28.108.214` and starts
 the tool. To reach another server, set `WCAPI_ADMIN_HOST` (for example
@@ -198,13 +201,17 @@ original service files in `/var/lib/wcapi-setup` (readable by root only). It end
 "Setup is complete. Disconnect and reconnect, then run: wcapi-admin". Reconnect, because a new
 group applies only to new sessions.
 
-If the script stops, read the message, fix what it names and run it again. Every step is safe to
+If the latest version on GitHub does not include the tool yet, the script stops and says "The latest version on GitHub does not include wcapi-admin yet; merge it into main first, then run this again." Merge the work into `main`, then run the script again.
+
+If the script stops for any other reason, read the message, fix what it names and run it again. Every step is safe to
 repeat. To set up another account, add `--user NAME`.
 
 Running the script again pulls the latest version first. So if you used the rescue to put back
 the previous version, a second run of the script brings back the version you put back.
 
 ### Undo
+
+Use undo only on a server that setup migrated from the old layout. On a server deployed fresh from this README, the saved service files already read `/etc/wcapi`, so undo would move the settings to `/etc` and the services would not start. Do not use undo there.
 
 ```bash
 sudo /opt/esi-api/app/deploy/wcapi-setup.sh --undo
@@ -220,7 +227,7 @@ Do not delete the four one-shot unit files from `/etc/systemd/system` by hand wh
 rule is installed. With the rule in place and a job's file missing, a member of `wcapi-admin`
 could start a temporary unit with that job's name. Use `--undo` to remove everything.
 
-After `--undo`, `.bak` copies of the settings may remain in `/etc/wcapi`. They contain
+After `--undo`, `.bak` copies of the settings may remain in `/etc/wcapi`. If any remain, undo leaves the `/etc/wcapi` folder in place. They contain
 passwords: the Turso credential and API tokens. The undo message prints the `sudo rm` command
 that deletes them.
 
@@ -270,7 +277,7 @@ step". Install that file by hand, as in "Without the tool".
 
 ### Without the tool
 
-Use these only if the tool is not set up or cannot start. They need password `sudo`.
+Use these only on a server that has finished setup, when the tool cannot start. They need password `sudo`.
 
 ```bash
 sudo -u api -H git -C /opt/esi-api/app pull
