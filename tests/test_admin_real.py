@@ -1,6 +1,10 @@
+import asyncio
 import json
 import os
+import socket
 import sys
+import threading
+import time
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -159,7 +163,7 @@ async def test_journal_arguments(tmp_path: Path):
         ["a.service", "b.service"], since=datetime.fromtimestamp(100, UTC), after="cur", limit=50
     )
     assert run.calls[0] == [
-        "journalctl", "--no-pager", "-o", "json", "-n", "50", "-u", "a.service",
+        "journalctl", "--no-pager", "--all", "-o", "json", "-n", "50", "-u", "a.service",
         "-u", "b.service", "--since", "@100", "--after-cursor", "cur",
     ]  # fmt: skip
 
@@ -181,11 +185,15 @@ async def test_last_line(tmp_path: Path):
     found = await server.last_line("wcapi-sync.service", "pull ok (1)")
     assert found and found.message == "pull ok"
     assert run.calls[0] == [
-        "journalctl", "--no-pager", "-o", "json", "-n", "1", "-u", "wcapi-sync.service",
+        "journalctl", "--no-pager", "--all", "-o", "json", "-n", "1", "-u", "wcapi-sync.service",
         "--grep", r"pull\ ok\ \(1\)",
     ]  # fmt: skip
     nomatch, _ = make(tmp_path, {"journalctl": Completed(1, "", "")})
     assert await nomatch.last_line("x.service", "y") is None
+    broken, _ = make(tmp_path, {"journalctl": Completed(1, "", "Failed to open journal")})
+    with pytest.raises(ServerError) as info:
+        await broken.last_line("x.service", "y")
+    assert info.value.details == "Failed to open journal"
     junk, _ = make(tmp_path, {"journalctl": Completed(0, "garbage", "")})
     assert await junk.last_line("x.service", "y") is None
 
@@ -294,3 +302,98 @@ async def test_run_command_timeout_kills_the_process(monkeypatch: pytest.MonkeyP
         await run_command([sys.executable, "-c", "import time; time.sleep(30)"])
     assert str(info.value) == "The server did not answer in time."
     assert "time.sleep" in info.value.details
+
+
+def test_parse_journal_priority_is_defensive():
+    def priority(value: object) -> int:
+        entry = {"__REALTIME_TIMESTAMP": "1000000", "PRIORITY": value}
+        return parse_journal(json.dumps(entry))[0].priority
+
+    assert priority("3") == 3 and priority(4) == 4
+    assert priority(float("inf")) == 6 and priority("x") == 6 and priority(None) == 6
+
+
+async def test_run_command_rejects_nul_byte():
+    with pytest.raises(ServerError):
+        await run_command(["echo", "a\x00b"])
+
+
+async def test_run_command_cancellation_kills_the_child(tmp_path: Path):
+    pid_file = tmp_path / "pid"
+    code = f"import os, time; open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(30)"
+    task = asyncio.create_task(run_command([sys.executable, "-c", code]))
+    for _ in range(100):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        await asyncio.sleep(0.05)
+    pid = int(pid_file.read_text())
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
+async def test_api_status_none_for_a_non_http_listener(tmp_path: Path):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def garbage() -> None:
+        conn, _ = listener.accept()
+        conn.recv(4096)
+        conn.sendall(b"not http at all\r\n\r\n")
+        conn.close()
+
+    thread = threading.Thread(target=garbage, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/api/freshness"
+    server = RealServer(app_dir=tmp_path, env_dir=tmp_path, run=FakeRun({}), api_url=url)
+    assert await server.api_status() is None
+    thread.join(5)
+    listener.close()
+
+
+async def test_api_status_ignores_proxy_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+
+    def reply() -> None:
+        conn, _ = listener.accept()
+        conn.recv(4096)
+        conn.sendall(b"HTTP/1.0 204 No Content\r\n\r\n")
+        conn.close()
+
+    thread = threading.Thread(target=reply, daemon=True)
+    thread.start()
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    url = f"http://127.0.0.1:{listener.getsockname()[1]}/api/freshness"
+    server = RealServer(app_dir=tmp_path, env_dir=tmp_path, run=FakeRun({}), api_url=url)
+    started = time.monotonic()
+    assert await server.api_status() == 204
+    assert time.monotonic() - started < 3
+    thread.join(5)
+    listener.close()
+
+
+async def test_git_remote_dropped_when_pending_lookup_fails(tmp_path: Path):
+    head, remote = "a" * 40, "b" * 40
+    for failing in ("log --reverse", "diff --name-status"):
+        server, _ = make(
+            tmp_path,
+            {
+                "log -1 --format=%H%x00%s HEAD": Completed(0, f"{head}\x00old\n", ""),
+                "log -1 --format=%H%x00%s origin/main": Completed(0, f"{remote}\x00new\n", ""),
+                "log --reverse": Completed(0, f"{remote}\x00new\n", ""),
+                "diff --name-status": Completed(0, "M\tx\n", ""),
+                failing: Completed(128, "", "bad"),
+            },
+        )
+        git = await server.git()
+        assert git.remote is None and git.pending == () and git.changed_paths == ()

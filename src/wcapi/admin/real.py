@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import grp
+import http.client
 import json
 import os
 import pwd
@@ -56,22 +57,30 @@ async def run_command(argv: Sequence[str]) -> Completed:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-    except OSError as error:
+    except (OSError, ValueError) as error:
         raise ServerError(
             "The command could not be started.", f"{' '.join(argv)}: {error}"
         ) from error
     try:
         out, err = await asyncio.wait_for(process.communicate(), COMMAND_TIMEOUT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        await process.wait()
+        await _reap(process)
         raise ServerError("The server did not answer in time.", " ".join(argv)) from None
+    except BaseException:
+        await asyncio.shield(_reap(process))
+        raise
     return Completed(
         process.returncode if process.returncode is not None else -1,
         out.decode("utf-8", errors="replace"),
         err.decode("utf-8", errors="replace"),
     )
+
+
+async def _reap(process: asyncio.subprocess.Process) -> None:
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+    await process.wait()
 
 
 def _timestamp(value: str) -> datetime | None:
@@ -107,10 +116,16 @@ def _message(value: object) -> str:
 
 
 def _priority(value: object) -> int:
-    try:
-        return int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    if isinstance(value, bool):
         return 6
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 6
+    return 6
 
 
 def parse_journal(text: str) -> list[LogLine]:
@@ -229,7 +244,7 @@ class RealServer:
         after: str | None = None,
         limit: int = 500,
     ) -> list[LogLine]:
-        argv = ["journalctl", "--no-pager", "-o", "json", "-n", str(limit)]
+        argv = ["journalctl", "--no-pager", "--all", "-o", "json", "-n", str(limit)]
         for unit in units:
             argv += ["-u", unit]
         if since is not None:
@@ -246,6 +261,7 @@ class RealServer:
             [
                 "journalctl",
                 "--no-pager",
+                "--all",
                 "-o",
                 "json",
                 "-n",
@@ -256,8 +272,10 @@ class RealServer:
                 re.escape(text),
             ]  # fmt: skip
         )
-        if done.code != 0 and not done.out.strip():
-            return None
+        if done.code != 0:
+            if not done.out.strip() and not done.err.strip():
+                return None  # --grep with no match exits 1 silently
+            raise ServerError("The service logs could not be read.", done.err)
         lines = parse_journal(done.out)
         return lines[-1] if lines else None
 
@@ -306,12 +324,13 @@ class RealServer:
 
     async def api_status(self) -> int | None:
         def fetch() -> int | None:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
-                with urllib.request.urlopen(self.api_url, timeout=3) as response:
+                with opener.open(self.api_url, timeout=3) as response:
                     return response.status
             except urllib.error.HTTPError as error:
                 return error.code
-            except OSError:
+            except (OSError, http.client.HTTPException):
                 return None
 
         return await asyncio.to_thread(fetch)
