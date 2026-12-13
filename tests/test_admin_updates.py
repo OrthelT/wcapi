@@ -5,6 +5,7 @@ from wcapi.admin.backend import Commit, GitState, UnitState
 from wcapi.admin.updates import (
     Notice,
     UpdateSnapshot,
+    api_misses,
     home_notices,
     manual_steps,
     progress,
@@ -93,6 +94,7 @@ def notices(**kw) -> list[Notice]:
         git=git(),
         last_pull=at(-120),
         interval_minutes=5,
+        api_misses=0,
     )
     return home_notices(**{**base, **kw})
 
@@ -139,6 +141,26 @@ def test_only_the_latest_job_counts():
         Notice("The last update failed.", "rollback")
     ]
     assert notices(update=done(-900), **good_put_back) == []
+
+
+def test_api_misses_count_only_refreshes_without_an_update_running():
+    quiet: dict[str, Any] = dict(update=IDLE, rollback=IDLE, apply=IDLE)
+    assert api_misses(0, status=None, **quiet) == 1
+    assert api_misses(1, status=503, **quiet) == 2
+    assert api_misses(5, status=401, **quiet) == 0
+    for unit in ("update", "rollback", "apply"):
+        assert api_misses(5, status=None, **{**quiet, unit: RUNNING}) == 0
+
+
+def test_an_api_that_does_not_answer_twice_in_a_row_is_a_notice():
+    assert notices(api_misses=1) == []  # an ordinary restart
+    assert notices(api_misses=2) == [Notice("The API is not answering.", "rollback")]
+    assert notices(api_misses=3, git=git(previous=False)) == [
+        Notice("The API is not answering.", "restart")
+    ]
+    # Whatever systemd says about the unit: a crash loop sits in "activating" between tries.
+    crashing = UnitState("activating", "exit-code", None, at(-5))
+    assert notices(api_misses=2, api=crashing)[0] == Notice("The API is not answering.", "rollback")
 
 
 def test_pending_and_stale_sync_notices():

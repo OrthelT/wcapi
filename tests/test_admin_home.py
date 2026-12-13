@@ -11,7 +11,7 @@ from textual.worker import WorkerState
 from admin_util import settle, text_of
 from wcapi import envfile
 from wcapi.admin.app import AdminApp, TooSmallScreen, crash_report, main, preload
-from wcapi.admin.backend import ServerError, UnitState
+from wcapi.admin.backend import API_UNIT, ServerError, UnitState
 from wcapi.admin.screens.home import HomeScreen
 from wcapi.admin.screens.setup import SetupScreen
 from wcapi.admin.sim import SCENARIOS, Scenario, SimServer
@@ -242,3 +242,87 @@ def test_crash_report_falls_back_to_the_temp_directory(
         path.unlink()
     finally:
         home.chmod(0o700)
+
+
+def menu_ids(app: AdminApp) -> list[str | None]:
+    menu = app.screen.query_one("#menu", OptionList)
+    return [menu.get_option_at_index(i).id for i in range(menu.option_count)]
+
+
+async def refresh(pilot, home: HomeScreen) -> None:
+    home._refresh_soon()
+    await settle(pilot)
+
+
+async def test_an_api_that_stops_answering_is_a_notice_after_two_refreshes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        home = app.screen
+        assert isinstance(home, HomeScreen)
+
+        async def silent() -> int | None:
+            return None
+
+        monkeypatch.setattr(sim, "api_status", silent)
+        await refresh(pilot, home)  # one refresh: could be an ordinary restart
+        assert "not answering" not in text_of(app, "#notices")
+        assert "running" in text_of(app, "#api-status")
+        await refresh(pilot, home)
+        assert "The API is not answering." in text_of(app, "#notices")
+        assert text_of(app, "#api-status") == "● not answering"
+        assert app.screen.query_one("#api-status").has_class("failed")
+        assert menu_ids(app)[0] == "notice-restart"  # no previous version to put back
+
+        monkeypatch.undo()
+        await refresh(pilot, home)
+        assert "not answering" not in text_of(app, "#notices")
+        assert "running" in text_of(app, "#api-status")
+
+
+async def test_a_crash_looping_api_is_reported_although_systemd_says_activating(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+    real_unit = sim.unit
+
+    async def crash_loop(name: str) -> UnitState:
+        if name == API_UNIT:  # Restart=on-failure: "activating (auto-restart)" between tries
+            return UnitState("activating", "exit-code", None, sim.now())
+        return await real_unit(name)
+
+    async def silent() -> int | None:
+        return None
+
+    monkeypatch.setattr(sim, "unit", crash_loop)
+    monkeypatch.setattr(sim, "api_status", silent)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)  # opening refreshes twice: before and after the GitHub check
+        assert "The API is not answering." in text_of(app, "#notices")
+        assert text_of(app, "#api-status") == "● not answering"
+
+
+async def test_no_answer_during_an_update_is_not_a_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await settle(pilot)
+        home = app.screen
+        assert isinstance(home, HomeScreen)
+
+        async def silent() -> int | None:
+            return None
+
+        monkeypatch.setattr(sim, "api_status", silent)
+        await sim.start("wcapi-update.service")  # 11 s, then wcapi-apply for 3 s
+        for _ in range(4):
+            await refresh(pilot, home)
+            assert "not answering" not in text_of(app, "#notices")
+            await sim.sleep(3)
+        assert "An update is in progress." in text_of(app, "#notices")

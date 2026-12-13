@@ -244,8 +244,17 @@ TokenReveal {
     width: 1fr;
 }
 
+#steps-side {
+    width: auto;
+    height: auto;
+}
+
 #show-details {
     margin-top: 2;
+}
+
+#steps-side.-put-back #show-details {
+    margin-top: 0;
 }
 
 #update-log {

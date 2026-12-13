@@ -107,7 +107,11 @@ class UpdateScreen(Screen[None]):
                 yield Button("Back", id="update-back")
             with Horizontal(id="steps-row"):
                 yield StepList(STEPS, id="steps")
-                yield Button("Show details", id="show-details")
+                # Beside the steps, not in the result panel: a check or a new result never
+                # takes it away. (The button row above has no room for it at 80 columns.)
+                with Vertical(id="steps-side"):
+                    yield Button(PUT_BACK[1], id="update-put-back")
+                    yield Button("Show details", id="show-details")
             yield Static("", id="update-log", markup=False)
             yield ResultPanel()
             yield Button("Reopen wcapi admin", id="reopen", variant="primary")
@@ -166,6 +170,11 @@ class UpdateScreen(Screen[None]):
         self.query_one("#update-now", Button).disabled = locked or not can_update
         self.query_one("#update-check", Button).disabled = locked
         self.query_one("#update-back", Button).disabled = self._busy
+        # The owner, not the health check, judges whether a version is bad.
+        put_back = self.query_one("#update-put-back", Button)
+        put_back.display = git is not None and git.has_previous
+        put_back.disabled = locked
+        self.query_one("#steps-side").set_class(put_back.display, "-put-back")
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -198,7 +207,7 @@ class UpdateScreen(Screen[None]):
                 self._check()
             case "update-back":
                 self.app.pop_screen()
-            case "put-back":
+            case "put-back" | "update-put-back":
                 self._ask_put_back()
             case "reopen":
                 self.app.exit("reopen")

@@ -34,7 +34,7 @@ from wcapi.admin.screens.settings import SettingsScreen
 from wcapi.admin.screens.setup import NOT_PERMITTED
 from wcapi.admin.screens.tokens import TokensScreen
 from wcapi.admin.screens.update import UpdateScreen
-from wcapi.admin.updates import Notice, home_notices
+from wcapi.admin.updates import API_SILENT_REFRESHES, Notice, api_misses, home_notices
 from wcapi.admin.widgets import printable
 
 NO_ANSWER = "The server did not answer. Press r to try again."
@@ -117,6 +117,7 @@ class HomeScreen(Screen[None]):
         self._no_answer = False  # the last refresh failed with a ServerError
         self._refreshing = 0  # refreshes running now
         self._token_count: int | None = None  # from the last refresh that could read them
+        self._api_misses = 0  # refreshes in a row in which the API did not answer
 
     @property
     def server(self) -> Server:
@@ -216,6 +217,13 @@ class HomeScreen(Screen[None]):
         apply, fetch = await server.unit(APPLY_UNIT), await server.unit(FETCH_UNIT)
         git = await server.git()
         pull = await server.last_line(SYNC_UNIT, PULL_OK)
+        misses = api_misses(
+            self._api_misses,
+            status=await server.api_status(),
+            update=update,
+            rollback=rollback,
+            apply=apply,
+        )
         try:
             interval = settings.load(server.api_env, server.sync_env).interval_minutes
             bad_setting = False
@@ -229,7 +237,10 @@ class HomeScreen(Screen[None]):
         last_pull = pull.at if pull is not None else None
 
         since = api.active_since
-        self._show_unit("#api-status", api, f"up {duration(now - since)}" if since else "")
+        if misses >= API_SILENT_REFRESHES:
+            self._show_line("#api-status", "● not answering", "failed")
+        else:
+            self._show_unit("#api-status", api, f"up {duration(now - since)}" if since else "")
         pulled = f"last pull {ago(now - last_pull)}" if last_pull else "no pull yet"
         self._show_unit("#sync-status", sync, pulled)
         self.query_one("#version", Static).update(
@@ -247,7 +258,9 @@ class HomeScreen(Screen[None]):
             git=git,
             last_pull=last_pull,
             interval_minutes=interval,
+            api_misses=misses,
         )
+        self._api_misses = misses
         self._notices = [Notice(BAD_SETTING, None), *notices] if bad_setting else notices
 
     # Showing what was read.
@@ -257,6 +270,9 @@ class HomeScreen(Screen[None]):
         line = f"● {word}"
         if state.active_state == "active" and detail:
             line += f"   {detail}"
+        self._show_line(selector, line, kind)
+
+    def _show_line(self, selector: str, line: str, kind: str) -> None:
         widget = self.query_one(selector, Static)
         widget.update(Text(line))
         widget.remove_class(*STATE_CLASSES).add_class(kind)

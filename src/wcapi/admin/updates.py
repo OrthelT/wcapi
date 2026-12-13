@@ -77,6 +77,26 @@ def units_failed(s: UpdateSnapshot) -> bool:
     return any(step == "failed" for step in progress(s))
 
 
+# Refreshes in a row in which the API did not answer before Home says so. Home refreshes every
+# 3 seconds, so an ordinary restart (about 2 seconds) never reaches it.
+API_SILENT_REFRESHES = 2
+
+
+def api_misses(
+    previous: int, *, status: int | None, update: UnitState, rollback: UnitState, apply: UnitState
+) -> int:
+    """The count of refreshes in a row in which the API did not answer with 401 while no update
+    or put-back ran, given the count before this refresh. Any state of the API unit counts: one
+    that crashes at start sits in "activating" between attempts."""
+    if status == 401 or "activating" in (
+        update.active_state,
+        rollback.active_state,
+        apply.active_state,
+    ):
+        return 0
+    return previous + 1
+
+
 @dataclass(frozen=True)
 class Notice:
     text: str
@@ -94,9 +114,12 @@ def home_notices(
     git: GitState,
     last_pull: datetime | None,
     interval_minutes: float,
+    api_misses: int,
 ) -> list[Notice]:
     notices: list[Notice] = []
     undo = "rollback" if git.has_previous else None
+    if api_misses >= API_SILENT_REFRESHES:
+        notices.append(Notice("The API is not answering.", undo or "restart"))
     if "activating" in (update.active_state, rollback.active_state, apply.active_state):
         notices.append(Notice("An update is in progress.", "watch"))
     else:

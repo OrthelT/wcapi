@@ -4,7 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from textual.widgets import OptionList
+from textual.widgets import Button, OptionList
 
 from admin_util import settle, text_of
 from wcapi.admin import app as app_module
@@ -608,3 +608,95 @@ async def test_failed_apply_offers_put_back(tmp_path: Path):
         assert steps[2].startswith("✗") or steps[3].startswith("✗")
         assert "The update stopped at: " in text_of(app, "#result")
         assert app.screen.query_one("#put-back").display
+
+
+# Final review: a standing put-back.
+
+
+async def test_put_back_is_always_offered_while_there_is_a_previous_version(tmp_path: Path):
+    # The health check passed, but the owner judges the new version bad.
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        assert not app.screen.query_one("#update-put-back").display  # nothing to put back yet
+        await run_update(pilot)
+        assert text_of(app, "#result").startswith("Updated to 4c2e9f0.")
+        button = app.screen.query_one("#update-put-back", Button)
+        assert button.display and not button.disabled
+        await pilot.click("#update-put-back")
+        await pilot.pause()
+        assert isinstance(app.screen, ConfirmDialog)
+        assert app.screen.focused is app.screen.query_one("#confirm-no")
+        await pilot.click("#confirm-yes")
+        await settle(pilot)
+        assert ROLLBACK_UNIT in sim.started
+        assert text_of(app, "#result").startswith("Put back a81d251.")
+        assert not app.screen.query_one("#update-put-back").display  # previous == HEAD now
+
+
+async def test_put_back_survives_a_check_after_a_failed_health_check(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(api_down_after_update=True))
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)
+        await pilot.click("#update-check")  # clears the result and its put-back
+        await settle(pilot)
+        assert not app.screen.query_one("ResultPanel").display
+        assert app.screen.query_one("#update-put-back").display
+        await pilot.press("escape")
+        await settle(pilot)
+        home = app.screen
+        assert isinstance(home, HomeScreen)
+        home._refresh_soon()  # the second refresh in a row without an answer
+        await settle(pilot)
+        assert "The API is not answering." in text_of(app, "#notices")
+        menu = app.screen.query_one("#menu", OptionList)
+        assert menu.get_option_at_index(0).id == "notice-rollback"
+        await pilot.press("up", "enter")
+        await settle(pilot)
+        assert isinstance(app.screen, ConfirmDialog)
+        await pilot.click("#confirm-yes")
+        await settle(pilot)
+        assert text_of(app, "#result").startswith("Put back a81d251.")
+
+
+async def test_put_back_is_disabled_while_an_update_runs(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(interrupted=True))
+    sim.push("feat: a third change")
+    release = asyncio.Event()
+    real_start = sim.start
+
+    async def slow_start(unit: str) -> None:
+        if unit == UPDATE_UNIT:
+            await release.wait()
+        await real_start(unit)
+
+    sim.start = slow_start  # type: ignore[method-assign]
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        assert not app.screen.query_one("#update-put-back", Button).disabled
+        await pilot.click("#update-now")
+        await pilot.pause()
+        await pilot.click("#confirm-yes")
+        await pilot.pause()
+        assert app.screen.query_one("#update-put-back", Button).disabled
+        await pilot.click("#update-put-back")
+        await pilot.pause()
+        assert isinstance(app.screen, UpdateScreen)  # no dialog
+        release.set()
+        await settle(pilot)
+
+
+async def test_offer_with_a_previous_version_fits_80x24(tmp_path: Path):
+    sim = SimServer(tmp_path, Scenario(interrupted=True))
+    sim.push("feat: a third change")
+    app = AdminApp(sim)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await open_update(pilot)
+        for selector in ("#update-now", "#update-back", "#steps", "#update-put-back"):
+            region = app.screen.query_one(selector).region
+            assert region.width and region.height, selector
+            assert region.right <= 80 and region.bottom <= 24, selector
