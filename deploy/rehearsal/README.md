@@ -18,7 +18,7 @@ server.
     `WCAPI_TURSO_URL=libsql://rehearsal.invalid` and a dummy credential.
   - The replica is built with `tests/conftest.py`'s `build_replica` into
     `/opt/esi-api/data/wcmktnewkeep.db`.
-  - The account `orthel` (password `rehearsal`, no passwordless sudo) is in the groups `api`,
+  - The account `testadmin` (password `rehearsal`, no passwordless sudo) is in the groups `api`,
     `systemd-journal` and `sudo`.
 
 The data sync cannot reach Turso here, so every check that needs a successful pull fails. That
@@ -45,23 +45,25 @@ git config --global user.name Rehearsal; git config --global user.email rehearsa
 git clone /srv/wcapi.git /root/work    # edit, commit, then: git -C /root/work push origin main
 ```
 
-Open the tool in a new login session for `orthel`. `podman exec --user orthel` is not a login
+Open the tool in a new login session for `testadmin`. `podman exec --user testadmin` is not a login
 session with the new group, so use `su -`:
 
 ```bash
 tmux new-session -d -s rehearsal -x 100 -y 30 \
-  'podman exec -it wcapi-rehearsal su - orthel -c "cd / && wcapi-admin"'
+  'podman exec -it wcapi-rehearsal su - testadmin -c "cd / && wcapi-admin"'
 tmux send-keys -t rehearsal Down Enter      # drive it
 tmux capture-pane -p -t rehearsal           # read it (-e shows which button has focus)
 ```
 
 Killing that tmux session is the dropped connection in step 6. Killing the `podman exec` client
 does not end the processes inside the container, as an SSH disconnect would. So after the kill,
-send them the hang-up that sshd would send: `pkill -HUP -u orthel -f bin/wcapi-admin`.
+send them the hang-up that sshd would send: `pkill -HUP -u testadmin -f bin/wcapi-admin`.
 
 When done: `podman rm -f wcapi-rehearsal` and `tmux kill-session -t rehearsal`.
 
 ## Checklist and results
+
+The commands below use the current example account and launcher settings. The recorded results predate those changes.
 
 Rehearsed on 2026-12-12 at feat/admin-tui cc4acf5 plus fix 3a6a542, base main 94ee7f4. The
 container had systemd 259 (259.9-0ubuntu0.1), polkitd 127, dash 0.5.12, uv 0.13.15 and podman 6.2.1
@@ -73,23 +75,23 @@ container had systemd 259 (259.9-0ubuntu0.1), polkitd 127, dash 0.5.12, uv 0.13.
      step.
 2. **Setup.** Run `git -C /src push /srv/wcapi.git HEAD:main` in the container. Then run
    `sudo -u api -H git -C /opt/esi-api/app pull` and, as root,
-   `/opt/esi-api/app/deploy/wcapi-setup.sh --user orthel`. Expect the last line
+   `/opt/esi-api/app/deploy/wcapi-setup.sh --user testadmin`. Expect the last line
    `Setup is complete. …`, both services `active`, `/etc/wcapi` mode `2770 root:wcapi-admin` and
    `/etc/esi-api.env` gone.
    - Result: PASS. Setup took 4 s.
-3. **Permissions, as `orthel` in `su - orthel`.** `systemctl --no-ask-password restart
+3. **Permissions, as `testadmin` in `su - testadmin`.** `systemctl --no-ask-password restart
    esi-api.service` → exit 0; `stop esi-api.service`, `start wcapi-apply.service`,
    `restart ssh.service` → refused; `git -C /opt/esi-api/app rev-parse HEAD` → a commit;
    `wcapi-token list` → prints, with no `sudo`.
    - Result: PASS. The refusal reads `Access denied as the requested operation requires
-     interactive authentication…`, which the tool recognises. `wcapi-token` is not on orthel's
+     interactive authentication…`, which the tool recognises. `wcapi-token` is not on testadmin's
      PATH: use `/opt/esi-api/app/.venv/bin/wcapi-token list`, as the docs do. It printed
      `No tokens.`.
 4. **The tool.** Home shows both services and the version. Then try Restart → API; API tokens →
    New, Change access, Replace, Revoke; Logs → each source; Settings → change the interval and
    save, then Put back previous settings, and check that the file is restored.
    - Result: PASS. The data-sync health checks (Restart → Data sync, Settings save, put-back) fail
-     as expected. After each save the settings file is `660 orthel:wcapi-admin`. The put-back
+     as expected. After each save the settings file is `660 testadmin:wcapi-admin`. The put-back
      restored the file byte for byte.
 5. **Update.** Push a commit that changes only a comment in `deploy/esi-api.service` and one in
    `src/wcapi/api/main.py`. Expect Home `1 change is ready to install`; Update lists the change
@@ -110,13 +112,13 @@ container had systemd 259 (259.9-0ubuntu0.1), polkitd 127, dash 0.5.12, uv 0.13.
    - Result: PASS. Also checked: an update that fails in `uv sync` marks "Install packages"
      failed, and `wcapi-update` keeps `Result=exit-code` and its end time.
 8. **Rescue.** Push a commit that makes `wcapi.admin.app` raise at import and update to it. Then
-   run the launcher's `--rescue`. Expect both services `active` and the tool starting again.
+   set `WCAPI_ADMIN_HOST=testadmin@localhost` for the fake SSH client and run the launcher's `--rescue`. Expect both services `active` and the tool starting again.
    - Result: PASS. The launcher ran in the container under `dash`, with a stand-in `ssh` first on
-     PATH that runs the command through `su - orthel -c`. Answer `n` → `Nothing was changed.`
+     PATH that runs the command through `su - testadmin -c`. Answer `n` → `Nothing was changed.`
      Answer `y` → `Done. The API and the data sync are running.` in 2 s.
 9. **Undo.** Run `wcapi-setup.sh --undo` as root. Expect `/etc/esi-api.env` and
    `/etc/wcapi-sync.env` back as `root:root` 600, the old service files, both services `active`,
-   and orthel's restart refused. Then run setup once more.
+   and testadmin's restart refused. Then run setup once more.
    - Result: PASS. The `.bak` files stay in `/etc/wcapi`, and undo prints the command that
      deletes them. The second setup run worked.
 10. **Record**, remove the container and run the checks.

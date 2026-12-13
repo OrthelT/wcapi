@@ -67,9 +67,9 @@ systemctl daemon-reload
 systemctl enable --quiet --now wcapi-sync
 systemctl enable --quiet --now esi-api
 
-echo "== The owner's account: orthel (password sudo only)"
-useradd --create-home --shell /bin/bash --groups api,systemd-journal,sudo orthel
-echo 'orthel:rehearsal' | chpasswd
+echo "== Rehearsal account: testadmin (password sudo only)"
+useradd --create-home --shell /bin/bash --groups api,systemd-journal,sudo testadmin
+echo 'testadmin:rehearsal' | chpasswd
 
 code=000
 for _ in $(seq 30); do

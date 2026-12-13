@@ -1,8 +1,8 @@
 # Deploying to the VPS
 
-Target: Ubuntu 26.04 at `api.wintercomarkets.space`. Run these as `orthel`; `sudo` prompts for
-your password. Keep an SSH session open throughout. Run `cd /` first: commands run as `api`
-fail if the current directory is your home, which `api` can't read.
+These instructions target Ubuntu 26.04. Use a trusted administrator account with
+`sudo` access. Read [What this access allows](#what-this-access-allows) before setup.
+Keep an SSH session open and run `cd /` so the service account can access the working directory.
 
 Layout:
 
@@ -39,27 +39,21 @@ curl -LsSf https://astral.sh/uv/install.sh | sudo env UV_INSTALL_DIR=/usr/local/
 uv --version
 ```
 
-### 3. Deploy key (the repo is private)
+### 3. Repository access
+
+Set `REPO_URL` to the HTTPS clone URL of the public repository. For a private repository,
+use an SSH URL and configure a read-only deploy key for the `api` account first.
+Verify that the service account can read the repository.
 
 ```bash
-sudo -u api install -d -m 700 /opt/esi-api/.ssh
-sudo -u api ssh-keygen -t ed25519 -N "" -C wcapi-deploy -f /opt/esi-api/.ssh/id_ed25519
-sudo cat /opt/esi-api/.ssh/id_ed25519.pub
-```
-
-Add the printed key on GitHub as a read-only deploy key (repo Settings → Deploy keys), or from
-your workstation: `gh repo deploy-key add key.pub --title vps-api` with the key saved to `key.pub`.
-Then accept GitHub's host key and confirm access:
-
-```bash
-sudo -u api -H ssh -o StrictHostKeyChecking=accept-new -T git@github.com
-# Expect: "Hi OrthelT/wcapi! You've successfully authenticated..."
+REPO_URL=https://github.com/OWNER/wcapi.git  # replace OWNER
+sudo -u api -H git ls-remote "$REPO_URL" HEAD
 ```
 
 ### 4. Code and virtualenv
 
 ```bash
-sudo -u api -H git clone git@github.com:OrthelT/wcapi.git /opt/esi-api/app
+sudo -u api -H git clone "$REPO_URL" /opt/esi-api/app
 sudo -u api -H env UV_PYTHON_INSTALL_DIR=/opt/esi-api/python UV_PYTHON_PREFERENCE=only-managed \
   uv sync --directory /opt/esi-api/app --frozen --no-dev --compile-bytecode
 ```
@@ -92,10 +86,12 @@ journalctl -u wcapi-sync -f   # wait for "pull ok", then Ctrl-C
 sudo ls -l /opt/esi-api/data  # wcmktnewkeep.db (about 214 MB) and its sync files
 
 sudo systemctl enable --now esi-api
-curl -s -H "Authorization: Bearer <your token>" http://127.0.0.1:8000/api/freshness
+curl -i http://127.0.0.1:8000/api/freshness  # expect 401 without a token
 ```
 
 ### 7. Caddy (TLS and reverse proxy)
+
+The supplied Caddyfile targets the hosted API. For another deployment, configure your own hostname in the installed copy before reloading Caddy.
 
 Install from Caddy's apt repo. Check https://caddyserver.com/docs/install#debian-ubuntu-raspbian
 in case the commands changed.
@@ -114,36 +110,27 @@ sudo systemctl reload caddy
 journalctl -u caddy --since "5 min ago" | grep -i certificate
 ```
 
-### 8. Check from your workstation
+### 8. Admin tool
+
+Grant the trusted administrator access to read the checkout and journal, then run setup.
 
 ```bash
-URL=https://api.wintercomarkets.space/api/market/watchlist
-AUTH="Authorization: Bearer <your token>"
-curl -si --compressed -H "$AUTH" "$URL" | grep -iE '^(HTTP|etag|cache-control|content-encoding)'
-
-# Conditional request through Caddy should return 304:
-ETAG=$(curl -si --compressed -H "$AUTH" "$URL" | awk -F': ' 'tolower($1)=="etag"{print $2}' | tr -d '\r')
-curl -si --compressed -H "$AUTH" -H "If-None-Match: $ETAG" "$URL" | head -1
-```
-
-Caddy's `encode` adds `-zstd` or `-gzip` to the ETag on compressed responses and removes the
-suffix from incoming `If-None-Match`, so the app's comparison still matches. Checked on
-2026-11-25: the second request returns 304.
-
-### 9. Admin tool
-
-```bash
+sudo usermod -aG api,systemd-journal "$(id -un)"
 sudo /opt/esi-api/app/deploy/wcapi-setup.sh
 ```
 
-Then disconnect and reconnect. See "Managing the server with wcapi-admin" for what the script does.
+Disconnect and reconnect. Use [API tokens](#api-tokens) to issue a test token.
+
+### 9. Check from your workstation
+
+Test the hosted API using the [tester instructions](../README.md#check-your-access).
+To check caching, repeat an authorized request with the returned `ETag` in the
+`If-None-Match` header. Expect HTTP 304 if the response has not changed.
 
 ## Managing the server with wcapi-admin
 
-`wcapi-admin` is a screen tool that runs on the server as the `orthel` account. It replaces the
-`sudo` commands for the routine jobs: see what is running, update, put back the previous
-version, restart, read logs, manage API tokens and change settings. The top-level `README.md`
-describes its menu.
+Use `wcapi-admin` to check service status, update or roll back the deployment,
+restart services, inspect logs, manage tokens and change sync or CORS settings.
 
 ### Open it
 
@@ -156,9 +143,13 @@ install -m 755 deploy/wcapi-admin-launcher.sh ~/.local/bin/wcapi-admin
 
 If `wcapi-admin` then says "command not found", the folder `~/.local/bin` is not on your PATH. Add it to your PATH, then open a new terminal.
 
-Then type `wcapi-admin`. The launcher opens an SSH session to `orthel@2.28.108.214` and starts
-the tool. To reach another server, set `WCAPI_ADMIN_HOST` (for example
-`WCAPI_ADMIN_HOST=orthel@other.example wcapi-admin`).
+Set the SSH destination in your workstation shell or shell profile. Replace the
+example with your login and hostname or an SSH alias.
+
+```bash
+export WCAPI_ADMIN_HOST=admin@example.org
+wcapi-admin
+```
 
 If an update leaves the tool itself unable to start, run `wcapi-admin --rescue` on your
 workstation. It asks "Put back the previous version and restart?" and, if you answer `y`,
@@ -167,15 +158,13 @@ minutes.
 
 ### Permissions
 
-The `orthel` account does these jobs without `sudo`. Each one has the narrowest grant that
-works. Together they still let a determined member of `wcapi-admin` become root: read "What this
-access allows" below before you rely on them.
+The administrator needs the following permissions. Treat this account as root-equivalent.
 
-| Job | What it needs | How `orthel` gets it |
+| Job | What it needs | Required access |
 |---|---|---|
 | Service state | nothing special | none |
-| Logs | read the journal | group `systemd-journal` (already a member) |
-| Run the tool, read the deployed version | read `/opt/esi-api/app` | group `api` (already a member); the checkout is marked safe for git for every account |
+| Logs | read the journal | group `systemd-journal` |
+| Run the tool, read the deployed version | read `/opt/esi-api/app` | group `api`; the checkout is marked safe for git for every account |
 | Restart `esi-api`, `wcapi-sync` | manage those two units | polkit rule for group `wcapi-admin`, limited to `start` and `restart` on those two units |
 | Check for a new version | run `git fetch` as `api` | one-shot unit `wcapi-fetch` (runs as `api`); the polkit rule lets the group start it |
 | Update; put back the previous version | run git and uv as `api`, then install service files and restart as root | one-shot units `wcapi-update` and `wcapi-rollback` (run as `api`). When either succeeds, systemd starts `wcapi-apply` (runs as root). The polkit rule lets the group start `wcapi-update`, `wcapi-rollback` and `wcapi-fetch` only |
@@ -210,18 +199,18 @@ sudo /opt/esi-api/app/deploy/wcapi-setup.sh
 ```
 
 The script pulls the latest version and installs packages, creates the group `wcapi-admin` and
-adds `orthel`, moves the settings files into `/etc/wcapi`, installs the service files and the
+adds the user who invoked `sudo`, moves the settings files into `/etc/wcapi`, installs the service files and the
 polkit rule, creates `/usr/local/bin/wcapi-admin`, and restarts both services. It saves the
 original service files in `/var/lib/wcapi-setup` (readable by root only). It ends with
 "Setup is complete. Disconnect and reconnect, then run: wcapi-admin". Reconnect, because a new
 group applies only to new sessions. If your workstation reuses SSH connections (`ControlMaster`
 in `~/.ssh/config`), reconnecting needs a fresh connection: close the shared one first with
-`ssh -O exit orthel@2.28.108.214`.
+`ssh -O exit "$WCAPI_ADMIN_HOST"`.
 
 If the latest version on GitHub does not include the tool yet, the script stops and says "The latest version on GitHub does not include wcapi-admin yet; merge it into main first, then run this again." Merge the work into `main`, then run the script again.
 
 If the script stops for any other reason, read the message, fix what it names and run it again. Every step is safe to
-repeat. To set up another account, add `--user NAME`.
+repeat. Use `--user NAME` for another account or when running directly as root.
 
 Running the script again pulls the latest version first. So if you used the rescue to put back
 the previous version, a second run of the script brings back the version you put back.
@@ -250,59 +239,86 @@ that deletes them.
 
 ### What this access allows
 
-Read this before you give anyone the `wcapi-admin` group, and before you remove the passwordless
-`sudo` rule.
+**Treat membership in `wcapi-admin`, control of the service account and write access
+to the deployed branch as root-equivalent.** The admin group can read the Turso credential,
+replace service settings and restart services. The service account owns the checkout,
+and updates and rollbacks install service units from that checkout as root.
 
-**Membership of `wcapi-admin` is root-equivalent for a determined person.** The tool keeps the
-owner to the routine jobs, but it does not stop someone who sets out to become root. The path,
-one step after another:
-
-1. A member writes the settings files in `/etc/wcapi` (the job the group exists for). The
-   services take those files as their environment, so a line such as `PYTHONPATH=...` or
-   `LD_PRELOAD=...` makes the API or the data sync run the member's own code as the `api` account
-   at the next restart. The member may start that restart.
-2. While a check for a new version, an update or a put-back runs, that code (same `api` account)
-   reaches the job's writable view of `/opt/esi-api` through `/proc/<job pid>/root` and changes
-   the checkout.
-3. It changes a service file in `deploy/`. At the next update or put-back that succeeds,
-   `wcapi-apply` installs that file as root and restarts the service, so the member's code runs
-   as root.
-
-This stays true until a follow-up separates the account the services run as from the account
-that writes the checkout. **That follow-up must land before you remove
-`/etc/sudoers.d/90-orthel-nopasswd`.** Until then, removing the rule does not keep a determined
-member of `wcapi-admin` from root.
-
-Also know:
-
-- **Anyone who gets into the `orthel` account can do every job above without a password**, and,
-  by the path above, become root. Today that account can already do anything as root without a
-  password.
-- **The `orthel` account can read `/etc/wcapi/*.env` directly.** The files hold the token
-  digests (not the tokens) and the Turso credential. The tool never shows the credential, but
-  the file is readable.
-- **`wcapi-apply` installs service files from the checkout as root.** A person who can push to
-  GitHub `main` gets root at the next update. This is the price of "Update reinstalls a changed
-  service file by itself"; without it, a service-file change is a manual `sudo` step.
-- **The `api` account can become root at the next update.** `wcapi-apply` installs service
-  files from a directory the `api` account owns. The two running services cannot write there
-  directly (`ProtectSystem=strict`), but step 2 above gets round that. So a break-in to the API
-  or the data sync also leads to root.
-- **Members of `wcapi-admin` can replace entries in `/etc/wcapi`** (mode 2770). A member could
-  point a settings file at any other file that root can read. systemd reads it as root at the
-  next restart: its valid `KEY=VALUE` lines enter the service's environment, and systemd writes
-  the lines it rejects to the journal. The member can then read those lines, including from the
-  journal.
-- **Removing `/etc/sudoers.d/90-orthel-nopasswd` is your decision**, after the follow-up above
-  has landed and after you have checked the tool on the server with the "Manual checklist after
-  setup" below. Password `sudo` stays for first-time installation, Caddy, OS updates and the
-  firewall.
+Limit these permissions to trusted administrators. Review changes before merging into
+the deployment branch. Testers need only a bearer token. Removing passwordless sudo
+alone does not isolate the service account from the deployment process.
 
 ## API tokens
 
-Use `wcapi-admin`, menu entry "API tokens". The full instructions, including the `wcapi-token`
-command for use without the tool, are in the repo's top-level `README.md`, section "API
-tokens".
+Every API route needs a bearer token. The way to issue, change and revoke tokens on the
+production server is `wcapi-admin`, menu entry "API tokens". The tool restarts the API for you
+after each change.
+
+- **New** asks for a name and shows a checkbox for each feature. It then shows the token once,
+  in a highlighted box. Copy it before you leave the screen.
+- **Change access** edits the features and keeps the same token.
+- **Replace** issues a new token with the same name and access. The old token stops working.
+  Use it when a token is lost or leaked.
+- **Revoke** deletes a token.
+
+| Feature | Routes it unlocks |
+|---|---|
+| `MARKETS` | `/api/market/*` |
+| `DOCTRINES` | `/api/doctrines*`, `/api/fits/*` |
+| none | `/api/freshness` only (every token can call it) |
+
+Send the new token to the person privately. The server keeps only its SHA-256 digest, so if the
+token is lost, replace it. Each username can hold one token. Names can use letters, digits, `.`,
+`_` and `-`.
+
+Use the [access check](../README.md#check-your-access) to verify the token.
+
+### Token commands
+
+The `wcapi-token` command does the same jobs from a shell. It edits the `WCAPI_API_TOKENS` line
+of the API's settings file, `/etc/wcapi/esi-api.env`. Members of the `wcapi-admin` group can
+write that file, so no `sudo` is needed. Run these on the **API server**, then restart the API.
+
+```bash
+/opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES   # prints the token once
+/opt/esi-api/app/.venv/bin/wcapi-token set-features alice-frontend MARKETS    # change access, keep the token
+/opt/esi-api/app/.venv/bin/wcapi-token replace alice-frontend                 # new token, same access
+/opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend                  # delete a token
+/opt/esi-api/app/.venv/bin/wcapi-token list                                   # who has a token, and their features
+systemctl restart esi-api                                                     # after any change
+```
+
+The command prints the token once:
+
+```
+Added 'alice-frontend' with features: DOCTRINES MARKETS
+Token: 3q2-Xv...
+```
+
+### Common errors
+
+| Message | Cause and fix |
+|---|---|
+| `Can't read /etc/wcapi/esi-api.env. Your account needs the wcapi-admin group.` | Your account is not in the group, or your session is older than the membership. Disconnect and reconnect. |
+| `/etc/wcapi/esi-api.env does not exist.` | You ran it on your workstation. SSH to the server, or pass `--env-file .env`. |
+| `'alice-frontend' already has a token.` | Revoke the old token first, or use `replace`. |
+| `The key for '<caller>' ... is not a SHA-256 digest` | The file still has the `<digest>` placeholder from the example. Remove that entry from `/etc/wcapi/esi-api.env`. |
+| `curl` returns 401 | The API hasn't been restarted, or the token was mistyped. |
+| `curl` returns 403 | The token lacks the feature that route needs. |
+
+### How tokens are stored
+
+`WCAPI_API_TOKENS` is one JSON object on one line that maps the SHA-256 hex digest of each
+token to its user:
+
+```
+WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["DOCTRINES","MARKETS"]}}
+```
+
+Keep settings files private. The API stores only token digests. The API
+refuses to start if a key is not a 64-character lowercase hex digest. With the setting empty
+or unset, every request gets 401. `wcapi-token` writes this line for you; you don't need to
+edit it by hand.
 
 ## Updating
 
@@ -332,12 +348,7 @@ the polkit rule changed, install it with
 
 ## Manual checklist after setup
 
-Walk this once as `orthel`, in a fresh SSH session (so the new group applies). First rename the
-passwordless rule so nothing can fall back on it:
-
-```bash
-sudo mv /etc/sudoers.d/90-orthel-nopasswd /etc/sudoers.d/90-orthel-nopasswd.off
-```
+Use a fresh SSH session so group changes apply.
 
 Open `wcapi-admin` from your workstation and check each job. None should ask for a password.
 
@@ -354,29 +365,3 @@ Open `wcapi-admin` from your workstation and check each job. None should ask for
 - [ ] Settings: change the minutes between pulls and save; the data sync restarts and the check
       passes. Change it back.
 - [ ] Rescue: `wcapi-admin --rescue` on your workstation answers `n` and changes nothing.
-
-When all pass, rename the file back. Delete it only after the follow-up in "What this access
-allows" has landed:
-
-```bash
-sudo mv /etc/sudoers.d/90-orthel-nopasswd.off /etc/sudoers.d/90-orthel-nopasswd
-```
-
-## Migrating from the ESI prototype
-
-For a server set up with the old `esi-worker` service (git tag `prototype-esi`):
-
-```bash
-cd /
-sudo systemctl disable --now esi-worker
-sudo rm /etc/systemd/system/esi-worker.service
-
-sudo -u api -H git -C /opt/esi-api/app pull
-sudo -u api -H env UV_PYTHON_INSTALL_DIR=/opt/esi-api/python UV_PYTHON_PREFERENCE=only-managed \
-  uv sync --directory /opt/esi-api/app --frozen --no-dev --compile-bytecode
-```
-
-Then create `/etc/wcapi/esi-api.env` and `/etc/wcapi/wcapi-sync.env` as in step 5, and run step 6.
-`/etc/wcapi/esi-api.env` must no longer set `WCAPI_DATABASE_URL`, or the API keeps reading the old
-database. When the new API works, remove the prototype database:
-`sudo rm /opt/esi-api/data/wcapi.db*`.

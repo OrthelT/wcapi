@@ -27,6 +27,7 @@ def fake_ssh(tmp_path: Path) -> dict[str, str]:
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "SSH_LOG": str(tmp_path / "ssh.log"),
         "SSH_OUT": "",
+        "WCAPI_ADMIN_HOST": "admin@example.test",
         "SSH_EXIT": "0",
     }
 
@@ -55,11 +56,23 @@ def test_launcher_opens_the_tool_with_a_known_terminal_type(fake_ssh: dict[str, 
     assert sent[:2] == ["-o", "ServerAliveInterval=15"]
     assert sent[2:7] == [
         "-t",
-        "orthel@2.28.108.214",
+        "admin@example.test",
         "env",
         "TERM=xterm-256color",
         "/usr/local/bin/wcapi-admin",
     ]
+
+
+@pytest.mark.parametrize("host", ["", "-invalid"])
+def test_launcher_requires_destination(fake_ssh: dict[str, str], host: str):
+    done = launch({**fake_ssh, "WCAPI_ADMIN_HOST": host})
+    assert done.returncode == 1 and "WCAPI_ADMIN_HOST" in done.stderr
+    assert not Path(fake_ssh["SSH_LOG"]).exists()
+
+
+def test_setup_requires_an_explicit_account_without_sudo_user():
+    done = with_setup("unset SUDO_USER; check_user")
+    assert done.returncode == 1 and "--user NAME" in done.stderr
 
 
 def test_launcher_host_override_and_connection_failure(fake_ssh: dict[str, str]):

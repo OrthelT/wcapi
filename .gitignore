@@ -14,5 +14,12 @@ wheels/
 # SQLite WAL files and Turso sync metadata (-wal, -shm, -info, -changes, -tshm)
 *.db-*
 .env
+.env.*
+*.env
+*.env.bak
+!.env.example
+!*.env.example
+.mcp.json
 dev.py
 message.md
+devfiles

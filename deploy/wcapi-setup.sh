@@ -80,7 +80,8 @@ parse_args() {
 plain_file() { [[ -f $1 && ! -L $1 ]]; }
 
 check_user() {
-    USER_NAME=${USER_NAME:-${SUDO_USER:-orthel}}
+    USER_NAME=${USER_NAME:-${SUDO_USER:-}}
+    [[ -n $USER_NAME ]] || fail "Specify the admin account with --user NAME."
     if ! id -u -- "$USER_NAME" >/dev/null 2>&1; then
         fail "There is no account named $USER_NAME on this server; run this again with --user and the right account name."
     fi

@@ -3,14 +3,20 @@
 #   install -m 755 deploy/wcapi-admin-launcher.sh ~/.local/bin/wcapi-admin
 # Usage: wcapi-admin            open the admin tool on the server
 #        wcapi-admin --rescue   put back the previous version without opening the tool
-# Set WCAPI_ADMIN_HOST to reach another server. Plain POSIX sh: runs under dash and macOS /bin/sh.
-
-HOST=${WCAPI_ADMIN_HOST:-orthel@2.28.108.214}
+# Set WCAPI_ADMIN_HOST to your SSH destination. Plain POSIX sh: runs under dash and macOS /bin/sh.
 
 if ! command -v ssh >/dev/null 2>&1; then
     echo "ssh is not installed on this computer." >&2
     exit 1
 fi
+
+HOST=${WCAPI_ADMIN_HOST:-}
+case $HOST in
+    '' | -*)
+        echo "Set WCAPI_ADMIN_HOST to your SSH destination (user@host or SSH alias)." >&2
+        exit 1
+        ;;
+esac
 
 # Sent as one fixed command. wcapi-apply is a one-shot, so while it runs systemctl reports it as
 # "activating", which is-active does not count as active; hence the ActiveState check.
