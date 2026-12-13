@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from textual.widgets import OptionList
 
 from admin_util import settle, text_of
 from wcapi.admin import app as app_module
@@ -77,6 +78,51 @@ async def test_failed_step_offers_put_back_which_restores_the_version(tmp_path: 
         assert ROLLBACK_UNIT in sim.started
         assert text_of(app, "#result").startswith("Put back a81d251.")
         assert (await sim.git()).head.short == "a81d251"
+
+
+async def test_a_failed_download_says_nothing_changed_and_offers_no_put_back(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot)
+        await run_update(pilot)  # a good update: there is a previous version from now on
+        sim.push("feat: a third change")
+        sim.scenario.fail_step = "download"
+        await pilot.click("#update-check")
+        await settle(pilot)
+        await run_update(pilot)
+        assert text_of(app, "#result") == (
+            "The update stopped at: Download the new version. Nothing was changed."
+        )
+        assert not app.screen.query("#put-back") or not app.screen.query_one("#put-back").display
+        assert (await sim.git()).has_previous
+        await pilot.press("escape")
+        await settle(pilot)
+        assert isinstance(app.screen, HomeScreen)
+        assert "The last update failed. Nothing was changed." in text_of(app, "#notices")
+        menu = app.screen.query_one("#menu", OptionList)
+        ids = [menu.get_option_at_index(i).id for i in range(menu.option_count)]
+        assert "notice-rollback" not in ids
+
+
+async def test_watching_a_failed_download_says_nothing_changed(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    for fail_step in (None, "download"):  # a good update, then one that cannot download
+        sim.scenario.fail_step = fail_step
+        await sim.start(FETCH_UNIT)
+        await sim.sleep(2)
+        await sim.start(UPDATE_UNIT)
+        await sim.sleep(30)
+        sim.push("feat: a third change")
+    app = AdminApp(sim)
+    async with app.run_test(size=(100, 34)) as pilot:
+        await open_update(pilot, "watch")
+        assert text_of(app, "#result").endswith("Download the new version. Nothing was changed.")
+        assert text_of(app, "#steps").splitlines()[:2] == [
+            "✗ Download the new version",
+            "· Install packages",
+        ]
+        assert not app.screen.query("#put-back") or not app.screen.query_one("#put-back").display
 
 
 async def test_failed_health_check_after_update_offers_put_back(tmp_path: Path):

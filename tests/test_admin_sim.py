@@ -157,3 +157,22 @@ async def test_realtime_catch_up_keeps_event_times_and_order(tmp_path: Path):
     assert (await sim.unit(API_UNIT)).active_since == t0 + timedelta(seconds=14)
     times = [line.at for line in await sim.journal([UPDATE_UNIT, APPLY_UNIT, API_UNIT, SYNC_UNIT])]
     assert times == sorted(times)
+
+
+async def test_a_failed_download_leaves_the_previous_version_where_it_was(tmp_path: Path):
+    sim = SimServer(tmp_path)
+    await sim.start(FETCH_UNIT)
+    await sim.sleep(2)
+    await sim.start(UPDATE_UNIT)
+    await sim.sleep(30)  # a good update: the previous version is the one before it
+    installed = (await sim.git()).head
+    sim.push("feat: a third change")
+    await sim.start(FETCH_UNIT)
+    await sim.sleep(2)
+    sim.scenario.fail_step = "download"
+    await sim.start(UPDATE_UNIT)
+    await sim.sleep(30)
+    assert (await sim.unit(UPDATE_UNIT)).active_state == "failed"
+    git = await sim.git()
+    assert git.head == installed and [c.subject for c in git.pending] == ["feat: a third change"]
+    assert git.has_previous  # still the version before the good update, not HEAD

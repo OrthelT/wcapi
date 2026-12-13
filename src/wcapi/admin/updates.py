@@ -100,13 +100,24 @@ def home_notices(
     if "activating" in (update.active_state, rollback.active_state, apply.active_state):
         notices.append(Notice("An update is in progress.", "watch"))
     else:
-        jobs = [u for u in (update, rollback) if u.finished_at is not None]
-        latest = max(jobs, key=lambda u: u.finished_at or datetime.min) if jobs else None
+        jobs = {
+            name: unit
+            for name, unit in (("update", update), ("rollback", rollback))
+            if unit.finished_at is not None
+        }
+        latest_name = (
+            max(jobs, key=lambda name: jobs[name].finished_at or datetime.min) if jobs else None
+        )
+        latest = jobs[latest_name] if latest_name is not None else None
         job_end = latest.finished_at if latest is not None else None
         apply_failed_after = _bad(apply) and (
             apply.finished_at is None or job_end is None or apply.finished_at >= job_end
         )
-        if (latest is not None and _bad(latest)) or apply_failed_after:
+        if latest is not None and _bad(latest) and latest_name == "update" and git.pending:
+            # It stopped before HEAD reached origin/main (no download, or a local change), so
+            # putting back would go one version further back than what runs now.
+            notices.append(Notice("The last update failed. Nothing was changed.", None))
+        elif (latest is not None and _bad(latest)) or apply_failed_after:
             notices.append(Notice("The last update failed.", undo))
         elif job_end is not None:
             if not _finished_since(apply, job_end):

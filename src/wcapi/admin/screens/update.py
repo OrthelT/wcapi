@@ -69,6 +69,7 @@ SLOW = (
     "Go back and choose Watch the update."
 )
 FETCH_FAILED = "Could not reach GitHub. Try again in a moment."
+NOTHING_CHANGED = "Nothing was changed."
 PUT_BACK = ("put-back", "Put back previous version")
 PUT_BACK_QUESTION = "Put back the previous version? " + API_PAUSE + " " + SYNC_PAUSE
 DID_NOT_FINISH = "The last update did not finish."
@@ -366,8 +367,15 @@ class UpdateScreen(Screen[None]):
             states = progress(snapshot)
             steps.set_states((*states, "waiting"))
             if units_failed(snapshot):
-                failed_at = STEPS[states.index("failed")]
-                await self._finish(HealthResult(False, self._stopped_at(job, failed_at), log))
+                moved = await self._version_moved(job, start_head, snapshot.head)
+                if moved is False:
+                    # It stopped before the version changed: in the download step. (When
+                    # watching, the starting version is unknown and progress cannot tell.)
+                    steps.set_states(("failed",) + ("waiting",) * (len(STEPS) - 1))
+                    text = f"{self._stopped_at(job, STEPS[0])} {NOTHING_CHANGED}"
+                else:
+                    text = self._stopped_at(job, STEPS[states.index("failed")])
+                await self._finish(HealthResult(False, text, log), put_back=moved is not False)
                 return
             if units_finished(snapshot):
                 break
@@ -412,6 +420,20 @@ class UpdateScreen(Screen[None]):
             sync=await server.unit(SYNC_UNIT),
         )
 
+    async def _version_moved(self, job: str, start_head: str, head: str) -> bool | None:
+        """Whether the failed job changed the installed version, or None when that cannot be
+        read. Only then is putting back the previous version the way back."""
+        if start_head:
+            return head != start_head
+        # Watching a job this screen did not start: its starting version is unknown.
+        try:
+            git = await self.server.git()
+        except ServerError:
+            return None
+        if job == ROLLBACK_UNIT:
+            return not git.has_previous  # a put-back that moved HEAD leaves previous == HEAD
+        return not git.pending  # an update that moved HEAD took it to origin/main
+
     async def _show_log(self, since: datetime) -> tuple[str, ...]:
         """Show the job's journal behind "Show details"; return its last lines."""
         lines = await self.server.journal(LOG_UNITS, since=since, limit=LOG_LIMIT)
@@ -419,7 +441,9 @@ class UpdateScreen(Screen[None]):
         self.query_one("#update-log", Static).update(Text("\n".join(messages)))
         return messages[-DETAIL_LINES:]
 
-    async def _finish(self, result: HealthResult, *, reopen: bool = False) -> None:
+    async def _finish(
+        self, result: HealthResult, *, reopen: bool = False, put_back: bool = True
+    ) -> None:
         try:
             git: GitState | None = await self.server.git()
         except ServerError:
@@ -430,7 +454,8 @@ class UpdateScreen(Screen[None]):
             self._enable_buttons()
         else:
             self._show_git(git)
-        actions = (PUT_BACK,) if not result.ok and git is not None and git.has_previous else ()
+        offer = put_back and not result.ok and git is not None and git.has_previous
+        actions = (PUT_BACK,) if offer else ()
         panel = self.query_one(ResultPanel)
         panel.show(result, actions=actions)
         self.query_one("#reopen").display = result.ok and reopen

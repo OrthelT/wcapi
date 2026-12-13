@@ -285,6 +285,13 @@ class SimServer:
         if not s.sync_stale:
             self._schedule_pull(SYNC_UNIT, 0, (last_pull - START).total_seconds() + PULL_INTERVAL)
 
+    def push(self, subject: str) -> None:
+        """A new commit lands on GitHub main; the next fetch sees it."""
+        if not self._upstream_known:
+            self._history += self._upstream_commits()
+            self._upstream_known = True
+        self._history.append(_commit(subject))
+
     def _upstream_commits(self) -> list[Commit]:
         if self.pending_subjects is not None:
             subjects = list(self.pending_subjects)
@@ -387,7 +394,6 @@ class SimServer:
         if rollback:
             target = self._head if self._previous is None else self._previous
         else:
-            self._previous = self._head
             target = self._remote
 
         def fails(step: str) -> bool:
@@ -400,6 +406,9 @@ class SimServer:
                 )
                 self._finish(unit, False)
                 return
+            if not rollback:
+                # Like the unit: refs/wcapi/previous moves only once the download has worked.
+                self._previous = self._head
             self._head = target
             self.log(unit, f"HEAD is now at {self._history[target].short}")
             self._after(8, packages)

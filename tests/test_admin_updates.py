@@ -114,6 +114,18 @@ def test_update_notices():
     ]
 
 
+def test_a_failed_update_that_changed_nothing_offers_no_put_back():
+    # HEAD never reached origin/main: putting back would go one version further back.
+    assert notices(update=failed(-600), git=git(1)) == [
+        Notice("The last update failed. Nothing was changed.", None),
+        Notice("1 change is ready to install", "update"),
+    ]
+    # A put-back that failed still offers to try again.
+    assert notices(update=done(-900), rollback=failed(-600), git=git(1))[0] == Notice(
+        "The last update failed.", "rollback"
+    )
+
+
 def test_only_the_latest_job_counts():
     # A failed update stays "failed" in systemd after a successful put-back. Do not report it.
     good_put_back: dict[str, Any] = dict(
