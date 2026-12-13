@@ -168,7 +168,8 @@ minutes.
 ### Permissions
 
 The `orthel` account does these jobs without `sudo`. Each one has the narrowest grant that
-works.
+works. Together they still let a determined member of `wcapi-admin` become root: read "What this
+access allows" below before you rely on them.
 
 | Job | What it needs | How `orthel` gets it |
 |---|---|---|
@@ -186,11 +187,25 @@ parameters, and the previous version is kept as a git ref in the checkout
 
 ### Set it up
 
-Run the setup script once on the server, from any directory. Run it inside `tmux` (or
-`screen`), so a dropped SSH connection cannot stop it halfway:
+Run the setup script once on the server. Run it inside `tmux` (or `screen`), so a dropped SSH
+connection cannot stop it halfway:
 
 ```bash
 tmux new -s setup
+```
+
+**First time only.** The setup script comes with the version that includes the tool, so the
+server must download that version before the script exists. This only downloads files and
+restarts nothing:
+
+```bash
+cd /
+sudo -u api -H git -C /opt/esi-api/app pull
+```
+
+Then run the setup script, from any directory:
+
+```bash
 sudo /opt/esi-api/app/deploy/wcapi-setup.sh
 ```
 
@@ -199,7 +214,9 @@ adds `orthel`, moves the settings files into `/etc/wcapi`, installs the service 
 polkit rule, creates `/usr/local/bin/wcapi-admin`, and restarts both services. It saves the
 original service files in `/var/lib/wcapi-setup` (readable by root only). It ends with
 "Setup is complete. Disconnect and reconnect, then run: wcapi-admin". Reconnect, because a new
-group applies only to new sessions.
+group applies only to new sessions. If your workstation reuses SSH connections (`ControlMaster`
+in `~/.ssh/config`), reconnecting needs a fresh connection: close the shared one first with
+`ssh -O exit orthel@2.28.108.214`.
 
 If the latest version on GitHub does not include the tool yet, the script stops and says "The latest version on GitHub does not include wcapi-admin yet; merge it into main first, then run this again." Merge the work into `main`, then run the script again.
 
@@ -233,32 +250,53 @@ that deletes them.
 
 ### What this access allows
 
-Read these before you give anyone the `wcapi-admin` group.
+Read this before you give anyone the `wcapi-admin` group, and before you remove the passwordless
+`sudo` rule.
 
-- **Anyone who gets into the `orthel` account can do every job above without a password.** Today
-  that account can do anything as root without a password, so this is narrower.
+**Membership of `wcapi-admin` is root-equivalent for a determined person.** The tool keeps the
+owner to the routine jobs, but it does not stop someone who sets out to become root. The path,
+one step after another:
+
+1. A member writes the settings files in `/etc/wcapi` (the job the group exists for). The
+   services take those files as their environment, so a line such as `PYTHONPATH=...` or
+   `LD_PRELOAD=...` makes the API or the data sync run the member's own code as the `api` account
+   at the next restart. The member may start that restart.
+2. While a check for a new version, an update or a put-back runs, that code (same `api` account)
+   reaches the job's writable view of `/opt/esi-api` through `/proc/<job pid>/root` and changes
+   the checkout.
+3. It changes a service file in `deploy/`. At the next update or put-back that succeeds,
+   `wcapi-apply` installs that file as root and restarts the service, so the member's code runs
+   as root.
+
+This stays true until a follow-up separates the account the services run as from the account
+that writes the checkout. **That follow-up must land before you remove
+`/etc/sudoers.d/90-orthel-nopasswd`.** Until then, removing the rule does not keep a determined
+member of `wcapi-admin` from root.
+
+Also know:
+
+- **Anyone who gets into the `orthel` account can do every job above without a password**, and,
+  by the path above, become root. Today that account can already do anything as root without a
+  password.
 - **The `orthel` account can read `/etc/wcapi/*.env` directly.** The files hold the token
   digests (not the tokens) and the Turso credential. The tool never shows the credential, but
   the file is readable.
-- **`wcapi-apply` installs service files from the checkout as root.** A person who can both push
-  to GitHub `main` and use the `orthel` account could get root that way. The `orthel` account
-  alone cannot. This is the price of "Update reinstalls a changed service file by itself";
-  without it, a service-file change is a manual `sudo` step.
-- **The `api` account could also become root at the next update.** `wcapi-apply` installs
-  service files from a directory the `api` account owns. The two running services cannot write
-  there directly (`ProtectSystem=strict`). But while a fetch, update or rollback job runs, a
-  compromised API or data-sync process (same `api` account) can reach that job's writable view
-  of `/opt/esi-api` through `/proc`. It could then change files that `wcapi-apply` installs as
-  root. The old manual update (`sudo -u api git pull`) has the same exposure, so the tool does
-  not make it wider. The recommended follow-up is to run the update jobs under a separate
-  account that owns the checkout.
+- **`wcapi-apply` installs service files from the checkout as root.** A person who can push to
+  GitHub `main` gets root at the next update. This is the price of "Update reinstalls a changed
+  service file by itself"; without it, a service-file change is a manual `sudo` step.
+- **The `api` account can become root at the next update.** `wcapi-apply` installs service
+  files from a directory the `api` account owns. The two running services cannot write there
+  directly (`ProtectSystem=strict`), but step 2 above gets round that. So a break-in to the API
+  or the data sync also leads to root.
 - **Members of `wcapi-admin` can replace entries in `/etc/wcapi`** (mode 2770). A member could
-  point a settings file at another file that root can read, and systemd would load its
-  `KEY=VALUE` lines into the service's environment. Membership is admin-level trust. Give it
-  only to the owner's account.
-- **Removing `/etc/sudoers.d/90-orthel-nopasswd` is your decision**, after you have checked the
-  tool on the server with the "Manual checklist after setup" below. Password `sudo` stays for
-  first-time installation, Caddy, OS updates and the firewall.
+  point a settings file at any other file that root can read. systemd reads it as root at the
+  next restart: its valid `KEY=VALUE` lines enter the service's environment, and systemd writes
+  the lines it rejects to the journal. The member can then read those lines, including from the
+  journal.
+- **Removing `/etc/sudoers.d/90-orthel-nopasswd` is your decision**, after the follow-up above
+  has landed and after you have checked the tool on the server with the "Manual checklist after
+  setup" below. Password `sudo` stays for first-time installation, Caddy, OS updates and the
+  firewall.
 
 ## API tokens
 
@@ -268,7 +306,7 @@ tokens".
 
 ## Updating
 
-Use wcapi-admin → Update. **If this server has not run `deploy/wcapi-setup.sh` yet, do not use the commands below; run the setup script, which performs the first rollout.**
+Use wcapi-admin → Update. **If this server has not run `deploy/wcapi-setup.sh` yet, do not use the commands below; run the setup script, which performs the first rollout.** Start with the "First time only" step in "Set it up": the script is not on the server until then.
 
 The update only fast-forwards. If the checkout on the server has local changes, the tool says so
 and stops. If an update changes a file in `deploy/` that `wcapi-apply` does not install (the
@@ -317,7 +355,8 @@ Open `wcapi-admin` from your workstation and check each job. None should ask for
       passes. Change it back.
 - [ ] Rescue: `wcapi-admin --rescue` on your workstation answers `n` and changes nothing.
 
-When all pass, rename the file back or delete it, as you decide:
+When all pass, rename the file back. Delete it only after the follow-up in "What this access
+allows" has landed:
 
 ```bash
 sudo mv /etc/sudoers.d/90-orthel-nopasswd.off /etc/sudoers.d/90-orthel-nopasswd

@@ -65,7 +65,7 @@ When done: `podman rm -f wcapi-rehearsal` and `tmux kill-session -t rehearsal`.
 
 Rehearsed on 2026-12-12 at feat/admin-tui cc4acf5 plus fix 3a6a542, base main 94ee7f4. The
 container had systemd 259 (259.9-0ubuntu0.1), polkitd 127, dash 0.5.12, uv 0.13.15 and podman 6.2.1
-(rootless, crun, cgroups v2). The full log is in the task report.
+(rootless, crun, cgroups v2).
 
 1. **Build and prepare.** Expect `systemctl is-active esi-api` → `active` and
    `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/freshness` → `401`.
