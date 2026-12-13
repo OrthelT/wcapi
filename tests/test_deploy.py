@@ -47,6 +47,7 @@ def test_only_apply_runs_as_root_and_only_systemd_starts_it():
 def test_apply_uses_fixed_commands_only():
     commands = re.findall(r"^ExecStart=(\S+)", unit("wcapi-apply"), re.M)
     assert commands == ["/usr/bin/find", "/usr/bin/systemctl", "/usr/bin/systemctl"]
+    assert " -type f " in unit("wcapi-apply")
     assert "/bin/sh" not in unit("wcapi-apply") and "bash" not in unit("wcapi-apply")
 
 
@@ -73,3 +74,15 @@ def test_polkit_rule_names_exactly_the_units_the_tool_uses():
 def test_units_pass_systemd_analyze_verify():
     done = subprocess.run([str(DEPLOY / "verify-units.sh")], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
+def test_verify_units_fails_on_a_broken_unit(tmp_path: Path):
+    for path in DEPLOY.glob("*.service"):
+        shutil.copy(path, tmp_path / path.name)
+    broken = tmp_path / "wcapi-fetch.service"
+    broken.write_text(broken.read_text().replace("ProtectSystem=strict", "ProtectSystem=stict"))
+    done = subprocess.run(
+        [str(DEPLOY / "verify-units.sh"), str(tmp_path)], capture_output=True, text=True
+    )
+    assert done.returncode != 0 and "stict" in done.stderr
