@@ -1,0 +1,14 @@
+# A disposable stand-in for the API server before wcapi-admin setup. See README.md here.
+FROM docker.io/library/ubuntu:26.04
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        systemd systemd-sysv dbus polkitd git sudo curl ca-certificates openssh-client \
+    && rm -rf /var/lib/apt/lists/*
+
+# uv, as in deploy/README.md "First deploy" step 2.
+RUN curl -LsSf https://astral.sh/uv/install.sh \
+    | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh \
+    && /usr/local/bin/uv --version
+
+CMD ["/sbin/init"]
