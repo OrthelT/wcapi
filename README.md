@@ -222,7 +222,7 @@ The menu has five entries:
 
 | Entry | What it does |
 |---|---|
-| Update | Checks GitHub for a new version, installs it, restarts the services and checks that the API answers. Offers to put back the previous version if that fails. |
+| Update | Checks GitHub for a new version, installs it, restarts the services and checks that the API answers. Offers to put back the previous version if that fails, and keeps that button on the screen while there is a previous version. Home says when the API stops answering. |
 | Restart | Restarts the API, the data sync, or both, then checks that they work. |
 | API tokens | Lists, creates, changes, replaces and revokes tokens. A new token is shown once. |
 | Logs | Shows the API, data sync or update logs for a time range, with an "Errors only" switch. |
