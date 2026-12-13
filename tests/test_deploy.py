@@ -44,6 +44,16 @@ def test_only_apply_runs_as_root_and_only_systemd_starts_it():
     assert "wcapi-apply" not in (DEPLOY / "48-wcapi-admin.rules").read_text()
 
 
+def test_api_unit_keeps_the_jobs_last_result_loaded():
+    # systemd unloads a finished one-shot that no loaded unit references, and with it the
+    # result and end time the Update screen reads. The always-loaded API unit references the
+    # two jobs (and, through their OnSuccess=, wcapi-apply), so their last result stays.
+    orders = re.findall(r"^Before=(.*)$", unit("esi-api"), re.M)
+    assert [o.split() for o in orders] == [["wcapi-update.service", "wcapi-rollback.service"]]
+    assert "wcapi-apply" not in unit("esi-api")  # apply restarts the API: no ordering on it
+    assert "WantedBy=multi-user.target" in unit("esi-api")  # enabled, so never unloaded
+
+
 def test_apply_uses_fixed_commands_only():
     commands = re.findall(r"^ExecStart=(\S+)", unit("wcapi-apply"), re.M)
     assert commands == ["/usr/bin/find", "/usr/bin/systemctl", "/usr/bin/systemctl"]

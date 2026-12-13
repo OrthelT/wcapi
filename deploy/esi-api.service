@@ -2,6 +2,10 @@
 Description=wcapi read API (uvicorn)
 After=network-online.target wcapi-sync.service
 Wants=network-online.target
+# Keeps the last result of the wcapi-admin jobs readable: systemd unloads a finished one-shot that
+# no loaded unit refers to, and with it the result and end time the Update screen waits for. The
+# only effect of the ordering: a job started while an API start or restart is queued waits for it.
+Before=wcapi-update.service wcapi-rollback.service
 
 [Service]
 Type=exec
