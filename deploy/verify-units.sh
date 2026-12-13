@@ -14,6 +14,15 @@ units_dir="$root/etc/systemd/system"
 mkdir -p "$units_dir"
 cp "$deploy_dir"/*.service "$units_dir/"
 
+# Older systemd (255, as on Ubuntu 24.04) looks up every unit under --root, so the standard
+# targets the units depend on (sysinit.target, network-online.target, ...) must be there too.
+for lib in /usr/lib/systemd/system /lib/systemd/system; do
+    if [[ -d "$lib" ]]; then
+        mkdir -p "$root$lib"
+        cp "$lib"/*.target "$root$lib/" 2>/dev/null || true
+    fi
+done
+
 stub() {
     mkdir -p "$root$(dirname "$1")"
     : >"$root$1"
