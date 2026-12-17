@@ -8,15 +8,22 @@ from wcapi.sync import main as sync_main
 
 
 class FakeConn:
-    def __init__(self, results: list[bool | Exception]):
+    def __init__(self, results: list[bool | Exception], checkpoint_error: Exception | None = None):
         self.results = results
         self.closed = False
+        self.checkpoints = 0
+        self.checkpoint_error = checkpoint_error
 
     def pull(self) -> bool:
         result = self.results.pop(0)
         if isinstance(result, Exception):
             raise result
         return result
+
+    def checkpoint(self) -> None:
+        self.checkpoints += 1
+        if self.checkpoint_error:
+            raise self.checkpoint_error
 
     def close(self) -> None:
         self.closed = True
@@ -67,6 +74,36 @@ def test_pulls_then_sleeps_interval_on_one_connection(caplog):
     assert "changed=True" in caplog.text
     assert "changed=False" in caplog.text
     assert "secret-token" not in caplog.text
+
+
+def test_checkpoints_after_every_successful_pull():
+    # pyturso's sync engine does not checkpoint on its own, so without this the WAL grows forever.
+    # It runs after unchanged pulls too, so a WAL left large by an older version shrinks at start.
+    conn = FakeConn([True, False])
+
+    run_loop(make_settings(), [conn], max_sleeps=2)
+
+    assert conn.checkpoints == 2
+
+
+def test_checkpoint_error_keeps_connection(caplog):
+    conn = FakeConn([True, True], checkpoint_error=OSError("database is busy"))
+
+    connects, _ = run_loop(make_settings(), [conn], max_sleeps=2)
+
+    assert len(connects) == 1
+    assert not conn.closed
+    assert "checkpoint failed" in caplog.text
+
+
+def test_pull_error_skips_checkpoint():
+    first = FakeConn([OSError("network down")])
+    second = FakeConn([True])
+
+    run_loop(make_settings(), [first, second], max_sleeps=2)
+
+    assert first.checkpoints == 0
+    assert second.checkpoints == 1
 
 
 def test_pull_error_reconnects_on_next_iteration(caplog):

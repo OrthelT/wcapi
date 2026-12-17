@@ -19,6 +19,7 @@ log = logging.getLogger("wcapi.sync")
 
 class SyncConnection(Protocol):
     def pull(self) -> bool: ...
+    def checkpoint(self) -> None: ...
     def close(self) -> None: ...
 
 
@@ -37,7 +38,11 @@ def sync_forever(
     connect: Connect = connect_replica,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Pull, then wait `sync_interval_minutes` after each pull finishes. Never returns.
+    """Pull and checkpoint, then wait `sync_interval_minutes`. Never returns.
+
+    pyturso's sync engine does not checkpoint the WAL by itself, so without the checkpoint the
+    -wal file grows with every pull. A checkpoint after an unchanged pull is cheap, and it shrinks a
+    WAL left large by an earlier run.
 
     Errors are logged and retried on the next iteration with a fresh connection, so a network
     outage or a Turso Cloud restart does not stop the process.
@@ -68,7 +73,20 @@ def sync_forever(
                 except Exception:
                     log.exception("close after failed pull also failed")
                 conn = None
+            else:
+                _checkpoint(conn)
         sleep(delay)
+
+
+def _checkpoint(conn: SyncConnection) -> None:
+    # A failed checkpoint (for example while API readers hold the WAL) leaves the replica correct,
+    # so keep the connection and try again after the next pull.
+    started = time.monotonic()
+    try:
+        conn.checkpoint()
+        log.info("checkpoint ok in %.1fs", time.monotonic() - started)
+    except Exception:
+        log.exception("checkpoint failed; retrying after the next pull")
 
 
 def run() -> None:
