@@ -31,7 +31,7 @@ import webbrowser
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 DEFAULT_API_URL = "https://api.wintercomarkets.space"
 # Time to pick a character and approve in the browser.
@@ -179,19 +179,18 @@ class _CallbackServer(HTTPServer):
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
-    server: _CallbackServer
-
     def do_GET(self) -> None:
+        server = cast(_CallbackServer, self.server)
         url = urllib.parse.urlsplit(self.path)
         params = {k: v[0] for k, v in urllib.parse.parse_qs(url.query).items()}
         # Only the request that carries our state is the answer; anything else on this port
         # (a favicon request, another program probing) is turned away and the wait continues.
         if url.path != "/callback" or not secrets.compare_digest(
-            params.get("state", ""), self.server.expected_state
+            params.get("state", ""), server.expected_state
         ):
             self._page(400, "Not the sign-in wcapi-login is waiting for", "")
             return
-        self.server.result = params
+        server.result = params
         if "code" in params:
             self._page(200, "Signed in", "You can close this tab and go back to your terminal.")
         else:
