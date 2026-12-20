@@ -187,12 +187,14 @@ class EveClient:
             )
         except httpx.HTTPError:
             raise unavailable from None
-        # 420 and 429 are ESI's rate limits: no answer about the character either.
-        if response.status_code >= 500 or response.status_code in (420, 429):
-            raise unavailable
-        if response.status_code != 200:
-            # ESI answers 4xx for a character it does not know.
+        if response.status_code == 404:
+            # ESI does not know the character (deleted since it signed in).
             return None
+        if response.status_code != 200:
+            # Rate limits, server errors, and refusals of this server (its address, user agent
+            # or compatibility date) say nothing about the character. Reading them as "no
+            # alliance" would sign everyone out.
+            raise unavailable
         try:
             for entry in response.json():
                 if entry["character_id"] == character_id:

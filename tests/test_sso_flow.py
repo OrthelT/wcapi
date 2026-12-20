@@ -12,7 +12,6 @@ from pydantic import SecretStr, ValidationError
 from conftest import ALICE, API_TOKENS
 from sso_util import (
     ALICE_ID,
-    FRT,
     LOOPBACK,
     MALLORY_ID,
     PUBLIC_URL,
@@ -345,7 +344,6 @@ def test_made_up_code_gets_no_token(client: TestClient):
 def test_client_registered_with_a_secret_must_send_it(client: TestClient):
     reg = register(client, token_endpoint_auth_method="client_secret_post").json()
     assert reg["client_secret"]
-    # The secret is recomputed from the client ID, so registering again gives a new pair.
     verifier, challenge = pkce()
     code = get_code(client, reg["client_id"], challenge)
     assert exchange(client, reg["client_id"], code, verifier).status_code == 401
@@ -527,12 +525,28 @@ def test_startup_does_not_warn_about_empty_tokens_when_sso_is_on(
     with TestClient(create_app(sso_settings(replica_url), eve_transport=fake.transport)):
         pass
     assert "every request will get 401" not in caplog.text
-    assert f"{len({FRT})}" and "EVE SSO sign-in is on" in caplog.text
+    assert "EVE SSO sign-in is on for 8 alliances" in caplog.text
 
 
 # --- hosted clients confirm before EVE ------------------------------------------------------
 
 CLAUDE = "https://claude.ai/api/mcp/auth_callback"
+SAME_SITE = {"Origin": PUBLIC_URL}
+
+
+def start_hosted(client: TestClient, challenge: str, **metadata: str) -> tuple[str, str]:
+    """Register a claude.ai client and call /authorize. Returns (client ID, consent request)."""
+    client_id = register(client, CLAUDE, **metadata).json()["client_id"]
+    to_consent = authorize(client, client_id, challenge, redirect_uri=CLAUDE)
+    assert to_consent.status_code == 302
+    assert to_consent.headers["location"].startswith(f"{PUBLIC_URL}/consent?")
+    return client_id, query(to_consent.headers["location"])["request"]
+
+
+def approve(client: TestClient, request: str, headers: dict[str, str] = SAME_SITE):
+    return client.post(
+        "/consent", data={"request": request}, headers=headers, follow_redirects=False
+    )
 
 
 def test_local_client_goes_straight_to_eve(client: TestClient):
@@ -544,22 +558,25 @@ def test_local_client_goes_straight_to_eve(client: TestClient):
 def test_hosted_client_shows_which_site_gets_access_before_eve(client: TestClient):
     """A link to /authorize can be sent to anyone. For a client that is not on the user's own
     machine, the user sees which site will be signed in before EVE asks for approval."""
-    client_id = register(client, CLAUDE, client_name="Claude <b>web</b>").json()["client_id"]
     verifier, challenge = pkce()
+    client_id, request = start_hosted(client, challenge, client_name="Claude <b>web</b>")
 
-    to_consent = authorize(client, client_id, challenge, redirect_uri=CLAUDE)
-    assert to_consent.status_code == 302
-    assert to_consent.headers["location"].startswith(f"{PUBLIC_URL}/consent?")
-
-    page = client.get("/consent", params=query(to_consent.headers["location"]))
+    page = client.get("/consent", params={"request": request})
     assert page.status_code == 200
     assert "claude.ai" in page.text
     assert "<b>web</b>" not in page.text and "Claude &lt;b&gt;web&lt;/b&gt;" in page.text
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-    link = page.text.split('href="')[1].split('"')[0].replace("&amp;", "&")
-    assert link.startswith("https://login.eveonline.com/v2/oauth/authorize?")
+    assert '<form method="post" action="/consent">' in page.text
+    assert "login.eveonline.com" not in page.text  # EVE is reached only by approving
 
-    back = callback(client, query(link)["state"])
+    approved = approve(client, request)
+    assert approved.status_code == 303
+    to_eve = approved.headers["location"]
+    assert to_eve.startswith("https://login.eveonline.com/v2/oauth/authorize?")
+    cookie = approved.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=lax" in cookie
+
+    back = callback(client, query(to_eve)["state"])
     assert back.status_code == 302 and back.headers["location"].startswith(CLAUDE + "?")
     code = query(back.headers["location"])["code"]
     tokens = exchange(client, client_id, code, verifier, redirect_uri=CLAUDE)
@@ -567,7 +584,102 @@ def test_hosted_client_shows_which_site_gets_access_before_eve(client: TestClien
     assert client.get(FRESHNESS, headers=bearer(tokens.json()["access_token"])).status_code == 200
 
 
+def test_hosted_sign_in_fails_in_a_browser_that_did_not_approve(client: TestClient, fake: FakeEve):
+    """The attack the approval page exists for: someone starts a hosted sign-in, builds the EVE
+    address from it and sends that to an alliance member, who never sees wcapi's page."""
+    _, request = start_hosted(client, pkce()[1])
+
+    victim = callback(client, request)  # the state is valid; only the approval is missing
+
+    assert victim.status_code == 400 and "location" not in victim.headers
+    assert fake.token_calls == 0
+
+
+def test_approving_one_hosted_sign_in_does_not_approve_another(client: TestClient):
+    _, mine = start_hosted(client, pkce()[1])
+    _, someone_elses = start_hosted(client, pkce()[1])
+    assert approve(client, mine).status_code == 303
+
+    r = callback(client, someone_elses)
+
+    assert r.status_code == 400 and "location" not in r.headers
+
+
+@pytest.mark.parametrize("headers", [{}, {"Origin": "https://evil.example"}, {"Origin": "null"}])
+def test_approval_must_come_from_wcapis_own_page(client: TestClient, headers: dict[str, str]):
+    """Another site can make a browser POST here, but not with wcapi's origin."""
+    _, request = start_hosted(client, pkce()[1])
+    r = approve(client, request, headers)
+    assert r.status_code == 403
+    assert "set-cookie" not in r.headers and "location" not in r.headers
+
+
+def test_hosted_sign_in_can_retry_with_another_character(client: TestClient):
+    _, request = start_hosted(client, pkce()[1])
+    to_eve = approve(client, request).headers["location"]
+    refused = callback(client, query(to_eve)["state"], "mallory-code")
+    assert refused.status_code == 403
+    link = refused.text.split('href="')[1].split('"')[0].replace("&amp;", "&")
+
+    again = callback(client, query(link)["state"], "alice-code")
+
+    assert again.status_code == 302 and again.headers["location"].startswith(CLAUDE + "?")
+
+
 @pytest.mark.parametrize("request_value", ["", "garbage"])
-def test_consent_page_rejects_a_request_wcapi_did_not_issue(client: TestClient, request_value: str):
-    r = client.get("/consent", params={"request": request_value})
-    assert r.status_code == 400 and "login.eveonline.com" not in r.text
+def test_consent_rejects_a_request_wcapi_did_not_issue(client: TestClient, request_value: str):
+    page = client.get("/consent", params={"request": request_value})
+    assert page.status_code == 400 and "<form" not in page.text
+    r = approve(client, request_value)
+    assert r.status_code == 400 and "location" not in r.headers
+
+
+def test_production_approval_cookie_cannot_be_set_by_another_host(replica_url: str, fake: FakeEve):
+    """On https the cookie carries the __Host- prefix, which browsers accept only from this
+    exact host, over https, and never from a sibling subdomain."""
+    settings = sso_settings(replica_url, public_url="https://api.example.org")
+    with TestClient(create_app(settings, eve_transport=fake.transport)) as c:
+        client_id = register(c, CLAUDE).json()["client_id"]
+        to_consent = authorize(c, client_id, pkce()[1], redirect_uri=CLAUDE)
+        request = query(to_consent.headers["location"])["request"]
+        approved = approve(c, request, {"Origin": "https://api.example.org"})
+    assert approved.status_code == 303
+    cookie = approved.headers["set-cookie"]
+    assert cookie.startswith("__Host-wcapi-consent=")
+    assert "Secure" in cookie and "Path=/" in cookie and "Domain" not in cookie
+
+
+# --- review findings --------------------------------------------------------------------------
+
+
+def test_each_registration_gets_its_own_client_id_and_secret(client: TestClient):
+    """Otherwise anyone registering the same details would learn another client's secret."""
+    first = register(client, token_endpoint_auth_method="client_secret_post").json()
+    second = register(client, token_endpoint_auth_method="client_secret_post").json()
+    assert first["client_id"] != second["client_id"]
+    assert first["client_secret"] != second["client_secret"]
+
+
+def test_refresh_token_cannot_be_used_by_a_client_registered_with_the_same_details(
+    client: TestClient,
+):
+    tokens = sign_in(client)
+    twin = register(client).json()["client_id"]  # same redirect, name and auth method
+    r = refresh(client, twin, tokens["refresh_token"])
+    assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
+
+
+@pytest.mark.parametrize("status", [400, 401, 403])
+def test_esi_refusing_the_server_is_an_outage_not_a_missing_alliance(
+    client: TestClient, fake: FakeEve, status: int
+):
+    """ESI answers 4xx when it blocks the server (address, user agent, compatibility date).
+    That says nothing about the character: nobody may be signed out because of it."""
+    tokens = sign_in(client)
+    fake.esi_status = status
+
+    r = refresh(client, tokens["client_id"], tokens["refresh_token"])
+    assert r.status_code == 200, r.text  # within the 24-hour grace
+
+    new_sign_in = callback(client, start(client))
+    assert new_sign_in.status_code == 502 and "No access" not in new_sign_in.text

@@ -39,6 +39,8 @@ LOGIN_TIMEOUT_SECONDS = 300
 # Refresh this long before the access token expires, so a request sent now does not arrive late.
 EXPIRY_MARGIN_SECONDS = 60
 HTTP_TIMEOUT_SECONDS = 20
+# How the user starts this program, for hints. `python3 login.py` changes it below.
+_program = "wcapi-login"
 
 
 class LoginError(Exception):
@@ -179,6 +181,10 @@ class _CallbackServer(HTTPServer):
 
 
 class _CallbackHandler(BaseHTTPRequestHandler):
+    # Browsers open spare connections that never send a request. Without a limit, one of
+    # them would hold this single-threaded server past the sign-in timeout.
+    timeout = 2
+
     def do_GET(self) -> None:
         server = cast(_CallbackServer, self.server)
         url = urllib.parse.urlsplit(self.path)
@@ -186,7 +192,7 @@ class _CallbackHandler(BaseHTTPRequestHandler):
         # Only the request that carries our state is the answer; anything else on this port
         # (a favicon request, another program probing) is turned away and the wait continues.
         if url.path != "/callback" or not secrets.compare_digest(
-            params.get("state", ""), server.expected_state
+            params.get("state", "").encode(), server.expected_state.encode()
         ):
             self._page(400, "Not the sign-in wcapi-login is waiting for", "")
             return
@@ -271,7 +277,7 @@ def login(
             if time.monotonic() >= deadline:
                 raise LoginError(
                     "Timed out waiting for the sign-in to finish in the browser. "
-                    "Run wcapi-login again."
+                    f"Run {_program} again."
                 )
             server.handle_request()
         result = server.result
@@ -302,7 +308,7 @@ def access_token(api_url: str | None = None, token_path: Path | None = None) -> 
     token_path = token_path or default_token_path()
     saved = _load(token_path, api_url)
     if saved is None:
-        raise LoginRequired(f"Not signed in to {api_url}. Run: wcapi-login")
+        raise LoginRequired(f"Not signed in to {api_url}. Run: {_program}")
     try:
         if float(saved["expires_at"]) - EXPIRY_MARGIN_SECONDS > time.time():
             return str(saved["access_token"])
@@ -313,13 +319,13 @@ def access_token(api_url: str | None = None, token_path: Path | None = None) -> 
             "refresh_token": saved["refresh_token"],
         }
     except (KeyError, TypeError, ValueError):
-        raise LoginRequired(f"{token_path} is not readable. Run: wcapi-login") from None
+        raise LoginRequired(f"{token_path} is not readable. Run: {_program}") from None
     try:
         tokens = _request(token_endpoint, form=form)
     except _Refused as exc:
         # 400 and 401 mean the server will not renew this sign-in; anything else may pass.
         if exc.status in (400, 401):
-            raise LoginRequired(f"Your sign-in has ended ({exc}). Run: wcapi-login") from None
+            raise LoginRequired(f"Your sign-in has ended ({exc}). Run: {_program}") from None
         raise
     return str(_store(token_path, api_url, client_id, token_endpoint, tokens)["access_token"])
 
@@ -366,13 +372,13 @@ def main(argv: list[str] | None = None) -> int:
             saved = login(api_url, path)
             print(f"Signed in as {saved['character']}." if saved["character"] else "Signed in.")
             print(f"Saved to {path}. Use it with:")
-            print(f'  curl -H "Authorization: Bearer $(wcapi-login token)" {api_url}/api/freshness')
+            print(f'  curl -H "Authorization: Bearer $({_program} token)" {api_url}/api/freshness')
         elif args.command == "token":
             print(access_token(api_url, path))
         elif args.command == "status":
             saved = _load(path, api_url)
             if saved is None:
-                raise LoginRequired(f"Not signed in to {api_url}. Run: wcapi-login")
+                raise LoginRequired(f"Not signed in to {api_url}. Run: {_program}")
             print(f"Signed in to {api_url} as {saved.get('character') or 'an EVE character'}.")
             print(f"Saved in {path}.")
         elif logout(path):
@@ -393,4 +399,5 @@ def run() -> None:
 
 
 if __name__ == "__main__":
+    _program = f"python3 {Path(sys.argv[0]).name}"
     run()

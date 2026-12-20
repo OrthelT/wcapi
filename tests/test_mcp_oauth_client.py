@@ -51,6 +51,7 @@ class ScriptedBrowser:
         self.eve_code = eve_code
         self.result: dict[str, str] = {}
         self.opened = 0
+        self.refused: str | None = None  # the refusal page, if wcapi showed one
 
     async def open(self, url: str) -> None:
         self.opened += 1
@@ -61,6 +62,8 @@ class ScriptedBrowser:
             back = await http.get(
                 f"{self.live.url}/callback", params={"code": self.eve_code, "state": state}
             )
+            if back.status_code == 403:
+                self.refused = back.text
             assert back.status_code == 302, back.text
             assert back.headers["location"].startswith(REDIRECT)
             self.result = query(back.headers["location"])
@@ -148,6 +151,7 @@ async def test_mcp_client_of_a_character_who_left_is_sent_back_to_sign_in(live: 
 
     # wcapi refuses the refresh, so the client starts sign-in again; the browser step then
     # shows the refusal page instead of returning a code (the scripted browser asserts on it).
-    with pytest.raises(BaseException, match="No access for this character|unhandled errors"):
+    with pytest.raises(BaseException):  # noqa: B017, PT011 - the SDK wraps it in a task group
         await list_tool_names(live, auth)
     assert browser.opened == 2
+    assert browser.refused is not None and "No access for this character" in browser.refused

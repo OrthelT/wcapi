@@ -91,7 +91,10 @@ wcapi is an OAuth authorization server that signs users in through EVE. It is on
   request without a network call.
 - `redirect_allowed` decides who can receive a sign-in: loopback or the allowlist. Anyone can
   register a client, so loosening it lets a third-party site collect sign-ins. A client that
-  is not on loopback goes through `/consent`, which names the receiving site, before EVE.
+  is not on loopback goes through `/consent`, which names the receiving site, before EVE;
+  `/callback` then requires the approval cookie that the POST to `/consent` sets.
+- Sign-in lines in the API log (`wcapi.sso`, level INFO) appear only because `FastMCP()`
+  configures root logging at INFO.
 - `login.py` (`wcapi-login`) uses only the standard library and imports nothing from wcapi: the
   API serves it at `/login.py` for users who do not install wcapi. A test enforces this.
 - Tests use a fake EVE (`tests/sso_util.py`); `create_app(eve_transport=..., clock=...)` exist

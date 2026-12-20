@@ -308,8 +308,12 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
 - Anyone can register a client, but a client can receive a sign-in only on `localhost` or on
   an address in the allowlist.
 - A hosted client shows a wcapi page first that names the site receiving the sign-in, because
-  anyone can send a user a sign-in link and EVE's page names only wcapi. Clients on the user's
-  own machine go straight to EVE.
+  anyone can send a user a sign-in link and EVE's page names only wcapi. The sign-in completes
+  only in the browser that approved on that page. Clients on the user's own machine go
+  straight to EVE.
+- Renewing a sign-in does not cancel the token it replaces. A copied refresh token works until
+  it expires (30 days) or the signing key changes, as long as the character stays in a listed
+  alliance.
 - ESI being down does not sign users out: a renewal reuses the alliance ESI confirmed within
   the last 24 hours. New sign-ins fail until ESI is back.
 - `/callback` and `/register` take requests from anyone. The rate limits planned for the

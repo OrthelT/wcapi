@@ -2,7 +2,9 @@
 
 import ast
 import json
+import socket
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -234,3 +236,59 @@ def test_api_serves_the_login_script(live: Live):
     r = httpx.get(f"{live.url}/login.py")
     assert r.status_code == 200
     assert r.text == Path(wcapi_login.__file__).read_text()
+
+
+def test_idle_connection_does_not_hold_login_past_its_timeout(live: Live, tmp_path: Path):
+    """Browsers open spare connections that never send a request."""
+    idle: list[socket.socket] = []
+
+    def open_idle_connection(url: str) -> None:
+        port = int(query(url)["redirect_uri"].rsplit(":", 1)[1].split("/")[0])
+        idle.append(socket.create_connection(("127.0.0.1", port)))
+
+    started = time.monotonic()
+    try:
+        with pytest.raises(wcapi_login.LoginError, match="Timed out"):
+            wcapi_login.login(
+                live.url,
+                tmp_path / "token.json",
+                open_browser=open_idle_connection,
+                say=quiet,
+                timeout=1.5,
+            )
+    finally:
+        for connection in idle:
+            connection.close()
+    assert time.monotonic() - started < 8
+
+
+def test_callback_with_a_non_ascii_state_is_turned_away(live: Live, tmp_path: Path):
+    answers: list[int] = []
+
+    def probe(url: str) -> None:
+        redirect = query(url)["redirect_uri"]
+
+        def run() -> None:
+            answers.append(httpx.get(redirect, params={"state": "\u00e9", "code": "x"}).status_code)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    with pytest.raises(wcapi_login.LoginError, match="Timed out"):
+        wcapi_login.login(
+            live.url, tmp_path / "token.json", open_browser=probe, say=quiet, timeout=1.5
+        )
+    assert answers == [400]
+
+
+def test_script_run_as_a_file_names_itself_in_hints(tmp_path: Path):
+    """Someone who downloaded login.py has no `wcapi-login` command to run."""
+    script = tmp_path / "wcapi_login.py"
+    script.write_text(Path(wcapi_login.__file__).read_text())
+    done = subprocess.run(
+        [sys.executable, "-I", str(script), "--token-file", str(tmp_path / "none.json"), "token"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert done.returncode == 1
+    assert "Run: python3 wcapi_login.py" in done.stderr

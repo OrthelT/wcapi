@@ -1,8 +1,13 @@
+import base64
+import hashlib
+import hmac
+import json
 from collections.abc import AsyncIterator
 from urllib.parse import parse_qs, urlparse
 
 import jwt
 import pytest
+from cryptography.hazmat.primitives import serialization
 
 from sso_util import ALICE_ID, EVE_CLIENT_ID, EVE_CLIENT_SECRET, FRT, MALLORY_ID, FakeEve, rsa_key
 from wcapi.sso.eve import Character, EveClient, EveError, EveUnavailable
@@ -87,10 +92,26 @@ async def test_invalid_token_is_rejected(eve: EveClient, fake: FakeEve, override
         await eve.validate_access_token(fake.access_token(**overrides))
 
 
-async def test_token_signed_with_a_shared_secret_is_rejected(eve: EveClient, fake: FakeEve):
-    """HS256 signed with the public key as the secret is a classic forgery; so is alg=none."""
+def hs256_signed_with_public_key(fake: FakeEve, claims: dict) -> str:
+    """The classic forgery: an HS256 token whose secret is the RSA public key, which everyone
+    has. PyJWT refuses to build one, so this signs it by hand."""
+    public_pem = fake.key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+    header = b64(json.dumps({"alg": "HS256", "typ": "JWT", "kid": fake.kid}).encode())
+    signing_input = f"{header}.{b64(json.dumps(claims).encode())}"
+    signature = hmac.new(public_pem, signing_input.encode(), hashlib.sha256).digest()
+    return f"{signing_input}.{b64(signature)}"
+
+
+async def test_token_not_signed_with_eves_private_key_is_rejected(eve: EveClient, fake: FakeEve):
     claims = jwt.decode(fake.access_token(), options={"verify_signature": False})
     for forged in (
+        hs256_signed_with_public_key(fake, claims),
         jwt.encode(claims, "x" * 32, algorithm="HS256", headers={"kid": fake.kid}),
         jwt.encode(claims, "", algorithm="none", headers={"kid": fake.kid}),
         "not-a-jwt",
@@ -137,3 +158,10 @@ async def test_alliance_of_reports_esi_being_down(eve: EveClient, fake: FakeEve)
 async def test_character_esi_does_not_know_has_no_alliance(eve: EveClient, fake: FakeEve):
     fake.esi_status = 404
     assert await eve.alliance_of(ALICE_ID) is None
+
+
+@pytest.mark.parametrize("status", [301, 400, 401, 403])
+async def test_any_other_esi_answer_is_an_outage(eve: EveClient, fake: FakeEve, status: int):
+    fake.esi_status = status
+    with pytest.raises(EveUnavailable):
+        await eve.alliance_of(ALICE_ID)

@@ -8,7 +8,9 @@ signed values (`signing.py`) that carry what the next step needs.
 """
 
 import hashlib
+import hmac
 import logging
+import secrets
 import time
 from collections.abc import Callable
 from typing import Any
@@ -162,6 +164,9 @@ class SsoProvider:
         client_id = self._sign(
             "client",
             {
+                # Random, so two registrations with the same details get different IDs and
+                # secrets: otherwise anyone could re-register a client and learn its secret.
+                "jti": secrets.token_urlsafe(12),
                 "r": uris,
                 "m": method,
                 "n": (client_info.client_name or "")[:80],
@@ -208,6 +213,9 @@ class SsoProvider:
         state = self._sign(
             "state",
             {
+                # Names this sign-in. `/consent` puts a value derived from it in a cookie and
+                # `/callback` requires that cookie, so approval can't be skipped or borrowed.
+                "n": secrets.token_urlsafe(12),
                 "cid": _client_ref(client.client_id),
                 "cn": client.client_name or "",
                 "ru": str(params.redirect_uri),
@@ -223,24 +231,44 @@ class SsoProvider:
             return self._eve.authorize_url(state)
         return f"{self._consent_url}?{urlencode({'request': state})}"
 
-    def consent(self, request: str) -> tuple[str, str, str] | None:
-        """For the `/consent` page: the site that will receive the sign-in, the name the client
-        gave itself, and the address at EVE to continue to. None for a request wcapi did not
-        issue or that has expired."""
+    def consent(self, request: str) -> tuple[str, str] | None:
+        """For the `/consent` page: the site that will receive the sign-in and the name the
+        client gave itself. None for a request wcapi did not issue or that has expired."""
         claims = self._verify("state", request)
         if claims is None:
             return None
-        site = urlsplit(claims["ru"]).hostname or claims["ru"]
-        return site, claims["cn"], self._eve.authorize_url(request)
+        return urlsplit(claims["ru"]).hostname or claims["ru"], claims["cn"]
 
-    async def complete_sign_in(self, eve_code: str, state: str) -> str:
-        """Handle EVE's redirect to `/callback`. Returns the client address to send the browser
-        to, with an authorization code. Raises SignInRefused or SignInFailed."""
+    def approve(self, request: str) -> tuple[str, str] | None:
+        """The user approved on the `/consent` page. Returns the address at EVE to continue to
+        and the value for the approval cookie, or None for an invalid request."""
+        claims = self._verify("state", request)
+        if claims is None:
+            return None
+        return self._eve.authorize_url(request), self._approval(claims["n"])
+
+    def _approval(self, nonce: str) -> str:
+        return self._signer.derive("consent", nonce)
+
+    async def complete_sign_in(self, eve_code: str, state: str, approval: str | None) -> str:
+        """Handle EVE's redirect to `/callback`. `approval` is the browser's approval cookie.
+        Returns the client address to send the browser to, with an authorization code.
+        Raises SignInRefused or SignInFailed."""
         request = self._verify("state", state)
         if request is None:
             raise SignInFailed(
                 "This sign-in link has expired or was not started by wcapi. "
                 "Go back to your application and start signing in again."
+            )
+        # A hosted sign-in completes only in the browser that approved it on `/consent`.
+        # Without this, someone could start one for their own account at the hosted site and
+        # send the EVE link to an alliance member, who would see only EVE's page.
+        if not _is_loopback(request["ru"]) and not hmac.compare_digest(
+            (approval or "").encode(), self._approval(request["n"]).encode()
+        ):
+            raise SignInFailed(
+                "This sign-in was not approved in this browser. "
+                "Go back to the application you are connecting and start signing in again."
             )
         try:
             character = await self._eve.exchange_code(eve_code)
