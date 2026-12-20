@@ -30,6 +30,7 @@ dev = [
 
 [project.scripts]
 wcapi-admin = "wcapi.admin.app:run"
+wcapi-login = "wcapi.login:run"
 wcapi-sync = "wcapi.sync.main:run"
 wcapi-token = "wcapi.tokens:run"
 

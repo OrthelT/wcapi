@@ -17,7 +17,7 @@ from mcp.server.auth.routes import (
 from mcp.server.auth.settings import ClientRegistrationOptions, RevocationOptions
 from pydantic import AnyHttpUrl
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, RedirectResponse, Response
+from starlette.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import BaseRoute, Route
 
 from wcapi.config import Settings
@@ -28,6 +28,8 @@ from wcapi.sso.signing import Signer
 
 CALLBACK_PATH = "/callback"
 MCP_PATH = "/mcp"
+# The sign-in command for REST users, served so they can run it without installing wcapi.
+LOGIN_SCRIPT = Path(__file__).parents[1] / "login.py"
 
 _PAGE = """<!doctype html>
 <html lang="en">
@@ -130,6 +132,9 @@ def build_sso(
             return _page(failed.status, "Sign-in did not work", failed.message)
         return RedirectResponse(url, status_code=302, headers={"Cache-Control": "no-store"})
 
+    async def login_script(request: Request) -> Response:
+        return PlainTextResponse(LOGIN_SCRIPT.read_text(), media_type="text/x-python")
+
     issuer = AnyHttpUrl(public_url)
     resource = AnyHttpUrl(public_url + MCP_PATH)
     routes: list[BaseRoute] = [
@@ -143,6 +148,7 @@ def build_sso(
             resource_url=resource, authorization_servers=[issuer], resource_name="wcapi"
         ),
         Route(CALLBACK_PATH, endpoint=callback, methods=["GET"]),
+        Route("/login.py", endpoint=login_script, methods=["GET"]),
     ]
     return Sso(
         provider=provider,
