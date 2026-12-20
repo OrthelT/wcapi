@@ -1,0 +1,389 @@
+"""wcapi as an OAuth authorization server that signs users in through EVE.
+
+The MCP SDK's handlers (`/authorize`, `/token`, `/register`) call this provider. Nothing is
+stored: the client ID, the state sent through EVE, the authorization code and both tokens are
+signed values (`signing.py`) that carry what the next step needs.
+
+    /authorize -> EVE -> /callback (`complete_sign_in`) -> client -> /token
+"""
+
+import hashlib
+import logging
+import time
+from collections.abc import Callable
+from typing import Any
+from urllib.parse import urlsplit
+
+from mcp.server.auth.provider import (
+    AccessToken,
+    AuthorizationCode,
+    AuthorizationParams,
+    RefreshToken,
+    RegistrationError,
+    TokenError,
+    construct_redirect_uri,
+)
+from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from pydantic import AnyUrl, ValidationError
+
+from wcapi.config import ApiUser
+from wcapi.sso.eve import Character, EveClient, EveError, EveUnavailable
+from wcapi.sso.signing import Signer
+
+log = logging.getLogger("wcapi.sso")
+
+ACCESS_TTL = 60 * 60
+# Each refresh issues a new refresh token, so a client in use stays signed in.
+REFRESH_TTL = 30 * 24 * 60 * 60
+CODE_TTL = 2 * 60
+# Time to pick a character and approve on EVE's page.
+STATE_TTL = 10 * 60
+# ESI has daily downtime. A refresh during an outage reuses the alliance ESI last confirmed,
+# if that confirmation is no older than this.
+ESI_GRACE = 24 * 60 * 60
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+CLIENT_AUTH_METHODS = frozenset({"none", "client_secret_post", "client_secret_basic"})
+
+
+class SsoCode(AuthorizationCode):
+    character_name: str
+    alliance_id: int
+
+
+class SsoRefreshToken(RefreshToken):
+    character_name: str
+    alliance_id: int
+    # When ESI last confirmed alliance_id.
+    checked_at: int
+
+
+class SignInRefused(Exception):
+    """EVE confirmed the character, but it is not in an authorized alliance."""
+
+    def __init__(self, character: Character, retry_url: str) -> None:
+        super().__init__(character.name)
+        self.character = character
+        self.retry_url = retry_url
+
+
+class SignInFailed(Exception):
+    """Sign-in could not be completed. `message` is safe to show in the browser."""
+
+    def __init__(self, message: str, *, status: int = 400) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status = status
+
+
+def _normalize(uri: str) -> str | None:
+    try:
+        return str(AnyUrl(uri))
+    except ValidationError:
+        return None
+
+
+def _client_ref(client_id: str | None) -> str:
+    """Short stand-in for a client ID inside other signed values (client IDs are long)."""
+    return hashlib.sha256((client_id or "").encode()).hexdigest()[:32]
+
+
+class SsoProvider:
+    def __init__(
+        self,
+        *,
+        signer: Signer,
+        eve: EveClient,
+        alliances: dict[int, str],
+        redirect_allowlist: list[str],
+        features: frozenset[str],
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._signer = signer
+        self._eve = eve
+        self._alliances = alliances
+        self._allowlist = frozenset(filter(None, map(_normalize, redirect_allowlist)))
+        self._features = features
+        self._clock = clock
+
+    # --- helpers ---------------------------------------------------------------------------
+
+    def _sign(self, use: str, payload: dict[str, Any], ttl: int | None) -> str:
+        return self._signer.sign(use, payload, ttl=ttl, now=self._clock())
+
+    def _verify(self, use: str, token: str) -> dict[str, Any] | None:
+        return self._signer.verify(use, token, now=self._clock())
+
+    def redirect_allowed(self, uri: str) -> bool:
+        """Anyone may register a client, so the redirect address decides who can receive a
+        sign-in. Allowed: plain-http loopback (an app on the user's own machine, any port) and
+        the configured list (hosted clients)."""
+        normalized = _normalize(uri)
+        if normalized is None:
+            return False
+        parts = urlsplit(normalized)
+        if parts.fragment:
+            return False
+        if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS and not parts.username:
+            return True
+        return normalized in self._allowlist
+
+    def user_for_token(self, token: str) -> ApiUser | None:
+        """The user an access token stands for, or None. Local check: no call to EVE."""
+        claims = self._verify("access", token)
+        if claims is None:
+            return None
+        # The list is read at startup, so removing an alliance takes effect on restart
+        # without waiting for tokens to expire.
+        if claims.get("al") not in self._alliances:
+            return None
+        return ApiUser(username=str(claims.get("name")), features=self._features)
+
+    # --- client registration ---------------------------------------------------------------
+
+    async def register_client(self, client_info: OAuthClientInformationFull) -> None:
+        uris = [str(uri) for uri in client_info.redirect_uris or []]
+        refused = [uri for uri in uris if not self.redirect_allowed(uri)]
+        if refused or not uris:
+            raise RegistrationError(
+                "invalid_redirect_uri",
+                "redirect_uris must be http://localhost or http://127.0.0.1 addresses, or "
+                f"addresses this server lists. Not allowed: {', '.join(refused)}",
+            )
+        method = client_info.token_endpoint_auth_method
+        if method not in CLIENT_AUTH_METHODS:
+            raise RegistrationError(
+                "invalid_client_metadata", f"token_endpoint_auth_method {method} is not supported"
+            )
+        # The registration is the client ID: any worker can read it back in `get_client`.
+        client_id = self._sign(
+            "client",
+            {
+                "r": uris,
+                "m": method,
+                "n": (client_info.client_name or "")[:80],
+                "s": client_info.scope,
+            },
+            ttl=None,
+        )
+        client_info.client_id = client_id
+        client_info.client_secret = self._client_secret(client_id, method)
+        client_info.client_secret_expires_at = None
+
+    def _client_secret(self, client_id: str, method: str | None) -> str | None:
+        return None if method == "none" else self._signer.derive("client-secret", client_id)
+
+    async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
+        claims = self._verify("client", client_id)
+        if claims is None:
+            return None
+        uris = claims.get("r")
+        method = claims.get("m")
+        # The allowlist may have shrunk since the client registered.
+        if not isinstance(uris, list) or not uris or not all(map(self.redirect_allowed, uris)):
+            return None
+        return OAuthClientInformationFull(
+            client_id=client_id,
+            client_secret=self._client_secret(client_id, method),
+            redirect_uris=[AnyUrl(uri) for uri in uris],
+            token_endpoint_auth_method=method,
+            client_name=claims.get("n") or None,
+            scope=claims.get("s"),
+        )
+
+    # --- /authorize and /callback ------------------------------------------------------------
+
+    async def authorize(
+        self, client: OAuthClientInformationFull, params: AuthorizationParams
+    ) -> str:
+        """Send the browser to EVE. What the client asked for travels in the signed state and
+        comes back to `/callback`."""
+        state = self._sign(
+            "state",
+            {
+                "cid": _client_ref(client.client_id),
+                "ru": str(params.redirect_uri),
+                "rx": params.redirect_uri_provided_explicitly,
+                "cc": params.code_challenge,
+                "st": params.state,
+                "sc": params.scopes or [],
+                "rs": params.resource,
+            },
+            ttl=STATE_TTL,
+        )
+        return self._eve.authorize_url(state)
+
+    async def complete_sign_in(self, eve_code: str, state: str) -> str:
+        """Handle EVE's redirect to `/callback`. Returns the client address to send the browser
+        to, with an authorization code. Raises SignInRefused or SignInFailed."""
+        request = self._verify("state", state)
+        if request is None:
+            raise SignInFailed(
+                "This sign-in link has expired or was not started by wcapi. "
+                "Go back to your application and start signing in again."
+            )
+        try:
+            character = await self._eve.exchange_code(eve_code)
+            alliance_id = await self._eve.alliance_of(character.character_id)
+        except EveUnavailable as exc:
+            log.warning("sign-in failed: %s", exc)
+            raise SignInFailed(f"{exc} Try again in a few minutes.", status=502) from None
+        except EveError as exc:
+            raise SignInFailed(f"{exc} Go back to your application and start again.") from None
+
+        who = f"{character.name!r} ({character.character_id})"
+        if alliance_id not in self._alliances:
+            log.info("sign-in refused: %s, alliance %s is not authorized", who, alliance_id)
+            retry = {key: value for key, value in request.items() if key != "exp"}
+            raise SignInRefused(
+                character, self._eve.authorize_url(self._sign("state", retry, STATE_TTL))
+            )
+        log.info("sign-in: %s of %s", who, self._alliances[alliance_id])
+
+        code = self._sign(
+            "code",
+            {
+                "cid": request["cid"],
+                "ru": request["ru"],
+                "rx": request["rx"],
+                "cc": request["cc"],
+                "sc": request["sc"],
+                "rs": request["rs"],
+                # A string: PyJWT rejects any token whose `sub` is not one.
+                "sub": str(character.character_id),
+                "name": character.name,
+                "al": alliance_id,
+            },
+            ttl=CODE_TTL,
+        )
+        return construct_redirect_uri(request["ru"], code=code, state=request["st"])
+
+    # --- /token ----------------------------------------------------------------------------
+
+    async def load_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: str
+    ) -> SsoCode | None:
+        claims = self._verify("code", authorization_code)
+        if claims is None or claims["cid"] != _client_ref(client.client_id):
+            return None
+        return SsoCode(
+            code=authorization_code,
+            scopes=claims["sc"],
+            expires_at=claims["exp"],
+            client_id=client.client_id or "",
+            code_challenge=claims["cc"],
+            redirect_uri=AnyUrl(claims["ru"]),
+            redirect_uri_provided_explicitly=claims["rx"],
+            resource=claims["rs"],
+            subject=claims["sub"],
+            character_name=claims["name"],
+            alliance_id=claims["al"],
+        )
+
+    def _issue(
+        self,
+        client: OAuthClientInformationFull,
+        *,
+        character_id: str,
+        name: str,
+        alliance_id: int,
+        scopes: list[str],
+        checked_at: int,
+    ) -> OAuthToken:
+        access = self._sign(
+            "access", {"sub": character_id, "name": name, "al": alliance_id}, ACCESS_TTL
+        )
+        refresh = self._sign(
+            "refresh",
+            {
+                "sub": character_id,
+                "name": name,
+                "al": alliance_id,
+                "cid": _client_ref(client.client_id),
+                "sc": scopes,
+                "chk": checked_at,
+            },
+            REFRESH_TTL,
+        )
+        return OAuthToken(
+            access_token=access,
+            expires_in=ACCESS_TTL,
+            refresh_token=refresh,
+            scope=" ".join(scopes) or None,
+        )
+
+    async def exchange_authorization_code(
+        self, client: OAuthClientInformationFull, authorization_code: SsoCode
+    ) -> OAuthToken:
+        return self._issue(
+            client,
+            character_id=authorization_code.subject or "",
+            name=authorization_code.character_name,
+            alliance_id=authorization_code.alliance_id,
+            scopes=authorization_code.scopes,
+            # `/callback` asked ESI at most CODE_TTL ago.
+            checked_at=int(self._clock()),
+        )
+
+    async def load_refresh_token(
+        self, client: OAuthClientInformationFull, refresh_token: str
+    ) -> SsoRefreshToken | None:
+        claims = self._verify("refresh", refresh_token)
+        if claims is None or claims["cid"] != _client_ref(client.client_id):
+            return None
+        return SsoRefreshToken(
+            token=refresh_token,
+            client_id=client.client_id or "",
+            scopes=claims["sc"],
+            expires_at=claims["exp"],
+            subject=claims["sub"],
+            character_name=claims["name"],
+            alliance_id=claims["al"],
+            checked_at=claims["chk"],
+        )
+
+    async def exchange_refresh_token(
+        self,
+        client: OAuthClientInformationFull,
+        refresh_token: SsoRefreshToken,
+        scopes: list[str],
+    ) -> OAuthToken:
+        """Issue new tokens after asking ESI whether the character is still in an authorized
+        alliance: this is what ends access for someone who left."""
+        character_id = refresh_token.subject or ""
+        who = f"{refresh_token.character_name!r} ({character_id})"
+        now = int(self._clock())
+        try:
+            alliance_id = await self._eve.alliance_of(int(character_id))
+            checked_at = now
+        except EveUnavailable:
+            if now - refresh_token.checked_at > ESI_GRACE:
+                log.warning("refresh refused: %s, ESI has not confirmed the alliance in time", who)
+                raise TokenError(
+                    "invalid_grant", "EVE's API could not confirm the character's alliance"
+                ) from None
+            alliance_id, checked_at = refresh_token.alliance_id, refresh_token.checked_at
+        if alliance_id not in self._alliances:
+            log.info("refresh refused: %s, alliance %s is not authorized", who, alliance_id)
+            raise TokenError("invalid_grant", "the character is not in an authorized alliance")
+        return self._issue(
+            client,
+            character_id=character_id,
+            name=refresh_token.character_name,
+            alliance_id=alliance_id,
+            scopes=scopes,
+            checked_at=checked_at,
+        )
+
+    # --- required by the SDK's provider interface, not used by wcapi's own routes ------------
+
+    async def load_access_token(self, token: str) -> AccessToken | None:
+        claims = self._verify("access", token)
+        if claims is None or claims.get("al") not in self._alliances:
+            return None
+        return AccessToken(
+            token=token, client_id="", scopes=[], expires_at=claims["exp"], subject=claims["sub"]
+        )
+
+    async def revoke_token(self, token: AccessToken | RefreshToken) -> None:
+        """Tokens are not stored, so one token can't be revoked. `/revoke` is not served."""

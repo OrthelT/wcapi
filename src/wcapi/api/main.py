@@ -1,10 +1,13 @@
 """API entry point: `uv run uvicorn wcapi.api.main:app`. Reads only from the replica."""
 
 import logging
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from importlib.metadata import version
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -14,6 +17,8 @@ from wcapi.api.routers import doctrines, freshness, market
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
 from wcapi.mcp import create_mcp_app, create_mcp_server
+from wcapi.sso.routes import build_sso
+from wcapi.tokens import FEATURES
 
 log = logging.getLogger("wcapi.api")
 
@@ -27,21 +32,47 @@ def check_database_exists(engine: AsyncEngine) -> None:
         raise RuntimeError(f"database file {path} does not exist; start wcapi-sync first")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    eve_transport: httpx.AsyncBaseTransport | None = None,
+    clock: Callable[[], float] = time.time,
+) -> FastAPI:
+    """`eve_transport` and `clock` exist for tests: a fake EVE and a clock they can move."""
     settings = settings or get_settings()
     mcp = create_mcp_server()
+    # Everyone who signs in with EVE gets every feature; api_tokens can be narrower.
+    sso = (
+        build_sso(
+            settings,
+            features=frozenset(FEATURES),
+            user_agent=f"wcapi/{version('wcapi')}",
+            eve_transport=eve_transport,
+            clock=clock,
+        )
+        if settings.sso_enabled
+        else None
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         engine = make_engine(settings.database_url)
         check_database_exists(engine)
         app.state.sessionmaker = make_sessionmaker(engine)
-        if not settings.api_tokens:
+        if sso is not None:
+            log.info(
+                "EVE SSO sign-in is on for %d alliances; callback %s/callback",
+                len(sso.alliances),
+                settings.public_url,
+            )
+        elif not settings.api_tokens:
             log.warning("WCAPI_API_TOKENS is empty: every request will get 401")
         try:
             async with mcp.session_manager.run():
                 yield
         finally:
+            if sso is not None:
+                await sso.eve.aclose()
             await engine.dispose()
 
     app = FastAPI(
@@ -73,6 +104,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         max_age=600,
     )
     app.state.api_tokens = settings.api_tokens
+    app.state.sso = sso
+    if sso is not None:
+        app.router.routes.extend(sso.routes)
     app.include_router(freshness.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
     app.include_router(doctrines.router, prefix="/api")

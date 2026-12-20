@@ -1,7 +1,7 @@
 """Bearer-token authentication and request context for the MCP endpoint.
 
-Reuses the same SHA-256 token lookup (`WCAPI_API_TOKENS`) and feature names (`MARKETS`,
-`DOCTRINES`) as the REST API in `wcapi.api.auth`.
+Accepts the same tokens (`resolve_user`) and feature names (`MARKETS`, `DOCTRINES`) as the REST
+API in `wcapi.api.auth`.
 """
 
 from collections.abc import AsyncIterator
@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from wcapi.api.auth import hash_token
+from wcapi.api.auth import resolve_user
 from wcapi.config import ApiUser
 
 _current_user: ContextVar[ApiUser | None] = ContextVar("wcapi_mcp_user", default=None)
@@ -72,13 +72,17 @@ class McpBearerAuthApp:
             return
 
         token = _extract_bearer_token(scope)
-        api_tokens: dict[str, ApiUser] = self._app.state.api_tokens
-        user = api_tokens.get(hash_token(token)) if token is not None else None
+        user = resolve_user(self._app, token) if token is not None else None
         if user is None:
+            challenge = "Bearer"
+            sso = self._app.state.sso
+            if sso is not None:
+                # An MCP client reads this address to find where to sign in (RFC 9728).
+                challenge = f'Bearer resource_metadata="{sso.resource_metadata_url}"'
             response = JSONResponse(
                 {"detail": "Invalid token"},
                 status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
+                headers={"WWW-Authenticate": challenge},
             )
             await response(scope, receive, send)
             return
