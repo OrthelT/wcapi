@@ -21,6 +21,7 @@ uv run pytest tests/test_mcp.py::test_mcp_feature_gating # one test
 uv run python -m wcapi.api.openapi        # regenerate openapi.json after route or schema changes
 uv run wcapi-admin --demo                 # admin tool on simulated data
 uv run wcapi-admin --scenario update-fails  # scenarios: SCENARIOS in admin/sim.py
+uv run wcapi-login --api-url http://localhost:8000  # EVE sign-in against a local API
 ```
 
 Tests and the demo need no credentials. To run against live data (needs `WCAPI_TURSO_URL` and a
@@ -55,7 +56,8 @@ mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replica <- AP
 ### REST and MCP
 
 Both run in one FastAPI app (`api/main.py`); MCP is mounted at `/mcp`. They share tokens, feature
-names and query logic, but authenticate separately:
+names and query logic, but authenticate separately. Both resolve a bearer token with
+`resolve_user` (`api/auth.py`): a manual token first, then an EVE SSO access token.
 
 - REST: router dependencies from `api/auth.py`. Routes return `cached(...) or body` to set the
   `ETag` and answer 304.
@@ -73,9 +75,30 @@ and fixture rows.
 `doctrine_name()` and `_doctrine_names` work around inconsistent doctrine names upstream. The fix
 belongs in mkts_backend, after which they get removed; do not add more name handling here.
 
+### EVE SSO sign-in (`sso/`)
+
+wcapi is an OAuth authorization server that signs users in through EVE. It is on only when
+`Settings.sso_enabled` is true; with it off, none of its routes exist.
+
+- The MCP SDK supplies `/authorize`, `/token`, `/register` and the metadata routes;
+  `sso/provider.py` implements the SDK's provider. `/callback` (`sso/routes.py`) is where EVE
+  sends the browser back. These are Starlette routes, so they are not in `openapi.json`.
+- Nothing is stored, because the API runs several workers. Client IDs, the state sent through
+  EVE, authorization codes and tokens are JWTs signed per purpose (`sso/signing.py`). Do not add
+  state that only one worker would have.
+- Access is decided in two places: `complete_sign_in` and `exchange_refresh_token` ask ESI for
+  the character's alliance; `user_for_token` checks the alliance inside the token on every
+  request without a network call.
+- `redirect_allowed` decides who can receive a sign-in: loopback or the allowlist. Anyone can
+  register a client, so loosening it lets a third-party site collect sign-ins.
+- `login.py` (`wcapi-login`) uses only the standard library and imports nothing from wcapi: the
+  API serves it at `/login.py` for users who do not install wcapi. A test enforces this.
+- Tests use a fake EVE (`tests/sso_util.py`); `create_app(eve_transport=..., clock=...)` exist
+  for them. Tests that need real connections use the `live` fixture.
+
 ### Tokens and settings
 
-`config.py` reads `WCAPI_*` variables. API tokens are stored only as SHA-256 digests in the
+`config.py` reads `WCAPI_*` variables. Manual API tokens are stored only as SHA-256 digests in the
 `WCAPI_API_TOKENS` JSON line, and the API reads them at startup. `tokens.py` (CLI and admin tool)
 and `admin/settings.py` edit settings files through `envfile.py`, which replaces the file
 atomically and leaves other lines unchanged.

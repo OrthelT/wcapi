@@ -248,10 +248,76 @@ Limit these permissions to trusted administrators. Review changes before merging
 the deployment branch. Testers need only a bearer token. Removing passwordless sudo
 alone does not isolate the service account from the deployment process.
 
+## EVE SSO sign-in
+
+With sign-in on, users in the alliances listed in `authorized-users.json` sign in with an EVE
+character and need no token from you. API tokens keep working next to it. The root
+[README](../README.md#for-testers) shows what users do.
+
+### Turn it on
+
+1. At [developers.eveonline.com](https://developers.eveonline.com/), create an application
+   (or edit one) with the callback `https://api.wintercomarkets.space/callback` and only the
+   `publicData` scope. An application has one callback, so keep a separate application for
+   local development.
+2. Make a signing key: `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+3. Set the four values in the settings file, typing the secrets into the editor:
+
+   ```bash
+   sudo nano /etc/wcapi/esi-api.env
+   ```
+
+   ```
+   WCAPI_EVE_CLIENT_ID=<client ID>
+   WCAPI_EVE_CLIENT_SECRET=<secret key>
+   WCAPI_PUBLIC_URL=https://api.wintercomarkets.space
+   WCAPI_SSO_SIGNING_KEY=<signing key>
+   ```
+
+4. Restart the API: `wcapi-admin`, menu entry "Restart". The API log then shows
+   `EVE SSO sign-in is on for 8 alliances`.
+5. Check from your workstation. The first command prints the sign-in addresses; the second
+   opens your browser and ends with "Signed in as ...".
+
+   ```bash
+   curl -s https://api.wintercomarkets.space/.well-known/oauth-authorization-server
+   uv run wcapi-login
+   ```
+
+If the API does not start, its log names the problem: a setting that is missing, a signing
+key shorter than 32 characters, or an unreadable `authorized-users.json`.
+
+### Day to day
+
+- **Change which alliances have access:** edit `authorized-users.json` in the repository,
+  merge, and run Update in `wcapi-admin`. The API reads the file at startup. Characters of a
+  removed alliance lose access when the API restarts.
+- **A character leaves a listed alliance:** nothing to do. wcapi asks ESI again each time a
+  sign-in is renewed, at least once an hour.
+- **Sign everyone out:** change `WCAPI_SSO_SIGNING_KEY` and restart the API. One sign-in can't
+  be revoked on its own, because sign-ins are not stored.
+- **See who signed in:** the API log has a line per sign-in and per refusal, with the
+  character name and ID.
+- **Hosted clients (claude.ai, ChatGPT connectors):** their callback address must be in
+  `WCAPI_SSO_REDIRECT_ALLOWLIST`. The default lists Claude's two addresses and ChatGPT's fixed
+  one. ChatGPT may show a different address for your connector; add that exact address.
+  Clients on the user's own machine (Claude Code, Codex, `wcapi-login`) need no entry.
+
+### What sign-in does and does not protect
+
+- Anyone can register a client, but a client can receive a sign-in only on `localhost` or on
+  an address in the allowlist.
+- ESI being down does not sign users out: a renewal reuses the alliance ESI confirmed within
+  the last 24 hours. New sign-ins fail until ESI is back.
+- `/callback` and `/register` take requests from anyone. The rate limits planned for the
+  Cloudflare proxy should cover them.
+
 ## API tokens
 
-Every API route needs a bearer token. The way to issue, change and revoke tokens on the
-production server is `wcapi-admin`, menu entry "API tokens". The tool restarts the API for you
+Every API route needs a bearer token: an access token from EVE sign-in (above) or a token you
+issue here, for a service that can't sign in with EVE or that should reach only some features.
+The way to issue, change and revoke tokens on the production server is `wcapi-admin`, menu
+entry "API tokens". The tool restarts the API for you
 after each change.
 
 - **New** asks for a name and shows a checkbox for each feature. It then shows the token once,
@@ -362,6 +428,9 @@ Open `wcapi-admin` from your workstation and check each job. None should ask for
 - [ ] Restart: restart the API, the data sync and both; each ends with a passing health check.
 - [ ] Logs: API, Data sync and Updates each show lines; "Errors only" works.
 - [ ] API tokens: create one, change its access, replace it, revoke it; each restarts the API.
+- [ ] EVE sign-in, if it is on: `uv run wcapi-login` on your workstation ends with "Signed in
+      as ..." and `curl -H "Authorization: Bearer $(uv run wcapi-login token)"
+      https://api.wintercomarkets.space/api/freshness` returns 200.
 - [ ] Settings: change the minutes between pulls and save; the data sync restarts and the check
       passes. Change it back.
 - [ ] Rescue: `wcapi-admin --rescue` on your workstation answers `n` and changes nothing.
