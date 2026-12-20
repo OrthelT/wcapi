@@ -273,3 +273,45 @@ def sign_in(client: TestClient, eve_code: str = "alice-code") -> dict[str, Any]:
 
 def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
+
+
+# --- a live server, for clients that open real connections -----------------------------------
+
+import socket  # noqa: E402
+import threading  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+from dataclasses import dataclass  # noqa: E402
+
+import uvicorn  # noqa: E402
+
+
+@dataclass
+class Live:
+    url: str
+    fake: FakeEve
+
+
+@contextmanager
+def live_server(replica_url: str) -> Iterator[Live]:
+    """Run the API with sign-in on, against a fake EVE, on a free local port."""
+    from wcapi.api.main import create_app
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    url = f"http://127.0.0.1:{port}"
+    fake = FakeEve()
+    app = create_app(sso_settings(replica_url, public_url=url), eve_transport=fake.transport)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started:
+        assert time.monotonic() < deadline and thread.is_alive(), "server did not start"
+        time.sleep(0.01)
+    try:
+        yield Live(url, fake)
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)

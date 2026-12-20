@@ -2,22 +2,17 @@
 
 import ast
 import json
-import socket
 import stat
 import sys
 import threading
 import time
-from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
 import pytest
-import uvicorn
 
-from sso_util import ALICE_ID, FakeEve, bearer, query, sso_settings
+from sso_util import ALICE_ID, Live, bearer, query
 from wcapi import login as wcapi_login
-from wcapi.api.main import create_app
 
 FRESHNESS = "/api/freshness"
 
@@ -30,33 +25,6 @@ def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"test tried to open a real browser at {url}")
 
     monkeypatch.setattr(wcapi_login.webbrowser, "open", refuse)
-
-
-@dataclass
-class Live:
-    url: str
-    fake: FakeEve
-
-
-@pytest.fixture
-def live(replica_url: str) -> Iterator[Live]:
-    """The API with sign-in on, listening on a free local port."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    url = f"http://127.0.0.1:{port}"
-    fake = FakeEve()
-    app = create_app(sso_settings(replica_url, public_url=url), eve_transport=fake.transport)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        assert time.monotonic() < deadline and thread.is_alive(), "server did not start"
-        time.sleep(0.01)
-    yield Live(url, fake)
-    server.should_exit = True
-    thread.join(timeout=10)
 
 
 class Browser:
