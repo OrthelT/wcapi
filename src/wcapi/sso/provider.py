@@ -12,7 +12,7 @@ import logging
 import time
 from collections.abc import Callable
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from mcp.server.auth.provider import (
     AccessToken,
@@ -83,6 +83,12 @@ def _normalize(uri: str) -> str | None:
         return None
 
 
+def _is_loopback(uri: str) -> bool:
+    """Plain http on this machine: where a program the user runs listens for the sign-in."""
+    parts = urlsplit(uri)
+    return parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS and not parts.username
+
+
 def _client_ref(client_id: str | None) -> str:
     """Short stand-in for a client ID inside other signed values (client IDs are long)."""
     return hashlib.sha256((client_id or "").encode()).hexdigest()[:32]
@@ -97,11 +103,13 @@ class SsoProvider:
         alliances: dict[int, str],
         redirect_allowlist: list[str],
         features: frozenset[str],
+        consent_url: str,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._signer = signer
         self._eve = eve
         self._alliances = alliances
+        self._consent_url = consent_url
         self._allowlist = frozenset(filter(None, map(_normalize, redirect_allowlist)))
         self._features = features
         self._clock = clock
@@ -119,14 +127,9 @@ class SsoProvider:
         sign-in. Allowed: plain-http loopback (an app on the user's own machine, any port) and
         the configured list (hosted clients)."""
         normalized = _normalize(uri)
-        if normalized is None:
+        if normalized is None or urlsplit(normalized).fragment:
             return False
-        parts = urlsplit(normalized)
-        if parts.fragment:
-            return False
-        if parts.scheme == "http" and parts.hostname in LOOPBACK_HOSTS and not parts.username:
-            return True
-        return normalized in self._allowlist
+        return _is_loopback(normalized) or normalized in self._allowlist
 
     def user_for_token(self, token: str) -> ApiUser | None:
         """The user an access token stands for, or None. Local check: no call to EVE."""
@@ -197,11 +200,16 @@ class SsoProvider:
         self, client: OAuthClientInformationFull, params: AuthorizationParams
     ) -> str:
         """Send the browser to EVE. What the client asked for travels in the signed state and
-        comes back to `/callback`."""
+        comes back to `/callback`.
+
+        A hosted client goes through `/consent` first. Anyone can register a client and send
+        someone a link to `/authorize`, and EVE's page names only wcapi, so the user must be
+        told which site receives the sign-in. A client on the user's own machine skips this."""
         state = self._sign(
             "state",
             {
                 "cid": _client_ref(client.client_id),
+                "cn": client.client_name or "",
                 "ru": str(params.redirect_uri),
                 "rx": params.redirect_uri_provided_explicitly,
                 "cc": params.code_challenge,
@@ -211,7 +219,19 @@ class SsoProvider:
             },
             ttl=STATE_TTL,
         )
-        return self._eve.authorize_url(state)
+        if _is_loopback(str(params.redirect_uri)):
+            return self._eve.authorize_url(state)
+        return f"{self._consent_url}?{urlencode({'request': state})}"
+
+    def consent(self, request: str) -> tuple[str, str, str] | None:
+        """For the `/consent` page: the site that will receive the sign-in, the name the client
+        gave itself, and the address at EVE to continue to. None for a request wcapi did not
+        issue or that has expired."""
+        claims = self._verify("state", request)
+        if claims is None:
+            return None
+        site = urlsplit(claims["ru"]).hostname or claims["ru"]
+        return site, claims["cn"], self._eve.authorize_url(request)
 
     async def complete_sign_in(self, eve_code: str, state: str) -> str:
         """Handle EVE's redirect to `/callback`. Returns the client address to send the browser

@@ -27,6 +27,7 @@ from wcapi.sso.provider import SignInFailed, SignInRefused, SsoProvider
 from wcapi.sso.signing import Signer
 
 CALLBACK_PATH = "/callback"
+CONSENT_PATH = "/consent"
 MCP_PATH = "/mcp"
 # The sign-in command for REST users, served so they can run it without installing wcapi.
 LOGIN_SCRIPT = Path(__file__).parents[1] / "login.py"
@@ -65,7 +66,11 @@ def _page(
         headers={
             "Cache-Control": "no-store",
             "Referrer-Policy": "no-referrer",
-            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+            # frame-ancestors: the consent page must not be shown inside another site's frame,
+            # where a click could be steered.
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+            ),
         },
     )
 
@@ -106,8 +111,28 @@ def build_sso(
         alliances=alliances,
         redirect_allowlist=settings.sso_redirect_allowlist,
         features=features,
+        consent_url=public_url + CONSENT_PATH,
         clock=clock,
     )
+
+    async def consent(request: Request) -> Response:
+        found = provider.consent(request.query_params.get("request", ""))
+        if found is None:
+            return _page(
+                400,
+                "Sign-in link expired",
+                "Go back to the application you were connecting and start signing in again.",
+            )
+        site, client_name, eve_url = found
+        named = f' (it calls itself "{client_name}")' if client_name else ""
+        return _page(
+            200,
+            f"Connect {site} to wcapi?",
+            f"An application at {site}{named} is asking to use wcapi as your EVE character.",
+            f"Continue only if you started this yourself, in your own account at {site}. "
+            "If someone sent you this link, close this page.",
+            link=(eve_url, "Continue to EVE sign-in"),
+        )
 
     async def callback(request: Request) -> Response:
         code = request.query_params.get("code")
@@ -147,6 +172,7 @@ def build_sso(
         *create_protected_resource_routes(
             resource_url=resource, authorization_servers=[issuer], resource_name="wcapi"
         ),
+        Route(CONSENT_PATH, endpoint=consent, methods=["GET"]),
         Route(CALLBACK_PATH, endpoint=callback, methods=["GET"]),
         Route("/login.py", endpoint=login_script, methods=["GET"]),
     ]

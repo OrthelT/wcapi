@@ -528,3 +528,46 @@ def test_startup_does_not_warn_about_empty_tokens_when_sso_is_on(
         pass
     assert "every request will get 401" not in caplog.text
     assert f"{len({FRT})}" and "EVE SSO sign-in is on" in caplog.text
+
+
+# --- hosted clients confirm before EVE ------------------------------------------------------
+
+CLAUDE = "https://claude.ai/api/mcp/auth_callback"
+
+
+def test_local_client_goes_straight_to_eve(client: TestClient):
+    client_id = register(client).json()["client_id"]
+    location = authorize(client, client_id, pkce()[1]).headers["location"]
+    assert location.startswith("https://login.eveonline.com/")
+
+
+def test_hosted_client_shows_which_site_gets_access_before_eve(client: TestClient):
+    """A link to /authorize can be sent to anyone. For a client that is not on the user's own
+    machine, the user sees which site will be signed in before EVE asks for approval."""
+    client_id = register(client, CLAUDE, client_name="Claude <b>web</b>").json()["client_id"]
+    verifier, challenge = pkce()
+
+    to_consent = authorize(client, client_id, challenge, redirect_uri=CLAUDE)
+    assert to_consent.status_code == 302
+    assert to_consent.headers["location"].startswith(f"{PUBLIC_URL}/consent?")
+
+    page = client.get("/consent", params=query(to_consent.headers["location"]))
+    assert page.status_code == 200
+    assert "claude.ai" in page.text
+    assert "<b>web</b>" not in page.text and "Claude &lt;b&gt;web&lt;/b&gt;" in page.text
+    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+    link = page.text.split('href="')[1].split('"')[0].replace("&amp;", "&")
+    assert link.startswith("https://login.eveonline.com/v2/oauth/authorize?")
+
+    back = callback(client, query(link)["state"])
+    assert back.status_code == 302 and back.headers["location"].startswith(CLAUDE + "?")
+    code = query(back.headers["location"])["code"]
+    tokens = exchange(client, client_id, code, verifier, redirect_uri=CLAUDE)
+    assert tokens.status_code == 200, tokens.text
+    assert client.get(FRESHNESS, headers=bearer(tokens.json()["access_token"])).status_code == 200
+
+
+@pytest.mark.parametrize("request_value", ["", "garbage"])
+def test_consent_page_rejects_a_request_wcapi_did_not_issue(client: TestClient, request_value: str):
+    r = client.get("/consent", params={"request": request_value})
+    assert r.status_code == 400 and "login.eveonline.com" not in r.text
