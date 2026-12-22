@@ -21,6 +21,7 @@ import html
 import json
 import os
 import secrets
+import shlex
 import sys
 import tempfile
 import time
@@ -55,6 +56,23 @@ class _Refused(LoginError):
     """The server answered with an error status."""
 
     status = 0
+
+
+def _command(api_url: str, token_path: Path, word: str = "") -> str:
+    """The command line that runs this program against the same API and saved sign-in.
+    Hints print it, so it has to work when pasted."""
+    parts = [_program]
+    # `uv run` sets this variable. The command it started is in the project's environment and
+    # usually not on PATH, so plain `wcapi-login` would not be found.
+    if _program == "wcapi-login" and "UV_RUN_RECURSION_DEPTH" in os.environ:
+        parts.insert(0, "uv run")
+    if api_url != default_api_url():
+        parts += ["--api-url", shlex.quote(api_url)]
+    if token_path != default_token_path():
+        parts += ["--token-file", shlex.quote(str(token_path))]
+    if word:
+        parts.append(word)
+    return " ".join(parts)
 
 
 def default_api_url() -> str:
@@ -277,7 +295,7 @@ def login(
             if time.monotonic() >= deadline:
                 raise LoginError(
                     "Timed out waiting for the sign-in to finish in the browser. "
-                    f"Run {_program} again."
+                    f"Run again: {_command(api_url, token_path)}"
                 )
             server.handle_request()
         result = server.result
@@ -308,7 +326,7 @@ def access_token(api_url: str | None = None, token_path: Path | None = None) -> 
     token_path = token_path or default_token_path()
     saved = _load(token_path, api_url)
     if saved is None:
-        raise LoginRequired(f"Not signed in to {api_url}. Run: {_program}")
+        raise LoginRequired(f"Not signed in to {api_url}. Run: {_command(api_url, token_path)}")
     try:
         if float(saved["expires_at"]) - EXPIRY_MARGIN_SECONDS > time.time():
             return str(saved["access_token"])
@@ -319,13 +337,17 @@ def access_token(api_url: str | None = None, token_path: Path | None = None) -> 
             "refresh_token": saved["refresh_token"],
         }
     except (KeyError, TypeError, ValueError):
-        raise LoginRequired(f"{token_path} is not readable. Run: {_program}") from None
+        raise LoginRequired(
+            f"{token_path} is not readable. Run: {_command(api_url, token_path)}"
+        ) from None
     try:
         tokens = _request(token_endpoint, form=form)
     except _Refused as exc:
         # 400 and 401 mean the server will not renew this sign-in; anything else may pass.
         if exc.status in (400, 401):
-            raise LoginRequired(f"Your sign-in has ended ({exc}). Run: {_program}") from None
+            raise LoginRequired(
+                f"Your sign-in has ended ({exc}). Run: {_command(api_url, token_path)}"
+            ) from None
         raise
     return str(_store(token_path, api_url, client_id, token_endpoint, tokens)["access_token"])
 
@@ -372,13 +394,14 @@ def main(argv: list[str] | None = None) -> int:
             saved = login(api_url, path)
             print(f"Signed in as {saved['character']}." if saved["character"] else "Signed in.")
             print(f"Saved to {path}. Use it with:")
-            print(f'  curl -H "Authorization: Bearer $({_program} token)" {api_url}/api/freshness')
+            token_command = _command(api_url, path, "token")
+            print(f'  curl -H "Authorization: Bearer $({token_command})" {api_url}/api/freshness')
         elif args.command == "token":
             print(access_token(api_url, path))
         elif args.command == "status":
             saved = _load(path, api_url)
             if saved is None:
-                raise LoginRequired(f"Not signed in to {api_url}. Run: {_program}")
+                raise LoginRequired(f"Not signed in to {api_url}. Run: {_command(api_url, path)}")
             print(f"Signed in to {api_url} as {saved.get('character') or 'an EVE character'}.")
             print(f"Saved in {path}.")
         elif logout(path):
@@ -399,5 +422,5 @@ def run() -> None:
 
 
 if __name__ == "__main__":
-    _program = f"python3 {Path(sys.argv[0]).name}"
+    _program = f"python3 {shlex.quote(sys.argv[0])}"
     run()

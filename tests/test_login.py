@@ -2,6 +2,7 @@
 
 import ast
 import json
+import shlex
 import socket
 import stat
 import subprocess
@@ -27,6 +28,8 @@ def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"test tried to open a real browser at {url}")
 
     monkeypatch.setattr(wcapi_login.webbrowser, "open", refuse)
+    # `uv run pytest` sets this; hints then start with "uv run". Tests choose it themselves.
+    monkeypatch.delenv("UV_RUN_RECURSION_DEPTH", raising=False)
 
 
 class Browser:
@@ -205,7 +208,40 @@ def test_login_command_tells_the_user_what_to_do_next(
     path = tmp_path / "token.json"
     assert wcapi_login.main(["--api-url", live.url, "--token-file", str(path)]) == 0
     out = capsys.readouterr().out
-    assert "Signed in as Alice Aura." in out and "wcapi-login token" in out
+    assert "Signed in as Alice Aura." in out
+
+    # The suggested command has to work when pasted: same API, same saved sign-in.
+    suggested = shlex.split(out.split("$(")[1].split(")")[0])
+    assert suggested[0] == "wcapi-login"
+    assert wcapi_login.main(suggested[1:]) == 0
+    token = capsys.readouterr().out.strip()
+    assert httpx.get(f"{live.url}/api/freshness", headers=bearer(token)).status_code == 200
+
+
+def test_hints_leave_out_options_that_are_the_defaults(
+    live: Live, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(wcapi_login.webbrowser, "open", browser(live))
+    monkeypatch.setenv("WCAPI_URL", live.url)
+    monkeypatch.setenv("WCAPI_TOKEN_FILE", str(tmp_path / "token.json"))
+    assert wcapi_login.main([]) == 0
+    assert "$(wcapi-login token)" in capsys.readouterr().out
+
+
+def test_hints_say_uv_run_when_that_is_how_the_command_was_started(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+):
+    """`uv run wcapi-login` works in a checkout where plain `wcapi-login` is not on PATH."""
+    monkeypatch.setenv("UV_RUN_RECURSION_DEPTH", "1")
+    path = tmp_path / "token.json"
+    assert (
+        wcapi_login.main(
+            ["--api-url", "http://localhost:8000", "--token-file", str(path)] + ["token"]
+        )
+        == 1
+    )
+    err = capsys.readouterr().err
+    assert f"Run: uv run wcapi-login --api-url http://localhost:8000 --token-file {path}" in err
 
 
 def test_environment_sets_the_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -291,4 +327,4 @@ def test_script_run_as_a_file_names_itself_in_hints(tmp_path: Path):
         timeout=30,
     )
     assert done.returncode == 1
-    assert "Run: python3 wcapi_login.py" in done.stderr
+    assert f"Run: python3 {script} --token-file {tmp_path / 'none.json'}" in done.stderr

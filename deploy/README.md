@@ -436,8 +436,7 @@ Open `wcapi-admin` from your workstation and check each job. None should ask for
 - [ ] Logs: API, Data sync and Updates each show lines; "Errors only" works.
 - [ ] API tokens: create one, change its access, replace it, revoke it; each restarts the API.
 - [ ] EVE sign-in, if it is on: `uv run wcapi-login` on your workstation ends with "Signed in
-      as ..." and `curl -H "Authorization: Bearer $(uv run wcapi-login token)"
-      https://api.wintercomarkets.space/api/freshness` returns 200.
+      as ..." and prints a `curl` command; that command returns 200.
 - [ ] Settings: change the minutes between pulls and save; the data sync restarts and the check
       passes. Change it back.
 - [ ] Rescue: `wcapi-admin --rescue` on your workstation answers `n` and changes nothing.
