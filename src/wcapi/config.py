@@ -81,32 +81,31 @@ class Settings(BaseSettings):
 
     @field_validator("public_url")
     @classmethod
-    def _public_url_is_an_origin(cls, url: str | None) -> str | None:
-        if url is None:
-            return None
-        url = url.strip().rstrip("/")
-        parts = urlsplit(url)
-        local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
-        if not (parts.scheme == "https" or local) or not parts.hostname:
-            raise ValueError("public_url must start with https:// (or http://localhost)")
-        if parts.path or parts.query or parts.fragment or parts.username:
-            raise ValueError("public_url must be an address without a path, e.g. https://host")
-        return url
+    def _public_url_without_trailing_slash(cls, url: str | None) -> str | None:
+        return None if url is None else url.strip().rstrip("/")
 
-    @field_validator("sso_signing_key")
-    @classmethod
-    def _signing_key_is_long_enough(cls, key: SecretStr | None) -> SecretStr | None:
-        if key is not None and len(key.get_secret_value()) < MIN_SIGNING_KEY_LENGTH:
-            raise ValueError(f"sso_signing_key needs at least {MIN_SIGNING_KEY_LENGTH} characters")
-        return key
-
-    @model_validator(mode="after")
-    def _sso_settings_come_together(self) -> Self:
+    def check_sso(self) -> None:
+        """Raise ValueError if the EVE SSO settings cannot work. The API calls this at startup.
+        It is not a validator, because wcapi-sync reads the same settings file and must keep
+        updating the replica when only the sign-in settings are wrong."""
         missing = [name for name in _SSO_REQUIRED if getattr(self, name) is None]
-        if missing and len(missing) < len(_SSO_REQUIRED):
+        if not missing:
+            assert self.public_url is not None and self.sso_signing_key is not None
+            parts = urlsplit(self.public_url)
+            local = parts.scheme == "http" and parts.hostname in ("localhost", "127.0.0.1")
+            if not (parts.scheme == "https" or local) or not parts.hostname:
+                raise ValueError("WCAPI_PUBLIC_URL must start with https:// (or http://localhost)")
+            if parts.path or parts.query or parts.fragment or parts.username:
+                raise ValueError(
+                    "WCAPI_PUBLIC_URL must be an address without a path, e.g. https://host"
+                )
+            if len(self.sso_signing_key.get_secret_value()) < MIN_SIGNING_KEY_LENGTH:
+                raise ValueError(
+                    f"WCAPI_SSO_SIGNING_KEY needs at least {MIN_SIGNING_KEY_LENGTH} characters"
+                )
+        elif len(missing) < len(_SSO_REQUIRED):
             names = ", ".join(f"WCAPI_{name.upper()}" for name in missing)
             raise ValueError(f"EVE SSO sign-in is partly configured: {names} not set")
-        return self
 
     @property
     def sso_enabled(self) -> bool:

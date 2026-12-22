@@ -40,6 +40,7 @@ def create_app(
 ) -> FastAPI:
     """`eve_transport` and `clock` exist for tests: a fake EVE and a clock they can move."""
     settings = settings or get_settings()
+    settings.check_sso()
     mcp = create_mcp_server()
     # Everyone who signs in with EVE gets every feature; api_tokens can be narrower.
     sso = (

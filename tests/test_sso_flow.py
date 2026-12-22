@@ -511,19 +511,31 @@ def test_sso_settings_load_from_environment(monkeypatch: pytest.MonkeyPatch):
     assert settings.sso_redirect_allowlist == ["https://a.example/cb"]
 
 
-def test_partly_configured_sso_is_an_error_that_names_what_is_missing():
-    with pytest.raises(ValidationError, match="WCAPI_SSO_SIGNING_KEY") as excinfo:
-        Settings(
-            eve_client_id="id",
-            eve_client_secret=SecretStr("top-secret-value"),
-            public_url=PUBLIC_URL,
-        )
+def test_partly_configured_sso_stops_the_api_and_names_what_is_missing(replica_url: str):
+    settings = Settings(
+        database_url=replica_url,
+        eve_client_id="id",
+        eve_client_secret=SecretStr("top-secret-value"),
+        public_url=PUBLIC_URL,
+    )
+    with pytest.raises(ValueError, match="WCAPI_SSO_SIGNING_KEY") as excinfo:
+        create_app(settings)
     assert "top-secret-value" not in str(excinfo.value)
 
 
+def test_bad_sso_settings_still_load_so_wcapi_sync_keeps_running(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """wcapi-sync reads the API's settings file but never uses the sign-in settings."""
+    monkeypatch.setenv("WCAPI_EVE_CLIENT_ID", "id")
+    monkeypatch.setenv("WCAPI_PUBLIC_URL", "api.example.org")
+    monkeypatch.setenv("WCAPI_SSO_SIGNING_KEY", "too-short-key")
+    assert Settings().sso_enabled is False
+
+
 def test_short_signing_key_is_rejected():
-    with pytest.raises(ValidationError, match="32 characters") as excinfo:
-        sso_settings("sqlite://", sso_signing_key="too-short-key")
+    with pytest.raises(ValueError, match="32 characters") as excinfo:
+        sso_settings("sqlite://", sso_signing_key="too-short-key").check_sso()
     assert "too-short-key" not in str(excinfo.value)
 
 
@@ -531,8 +543,8 @@ def test_short_signing_key_is_rejected():
     "url", ["http://api.example.org", "https://api.example.org/base", "api.example.org", "ftp://x"]
 )
 def test_public_url_must_be_a_plain_https_address(url: str):
-    with pytest.raises(ValidationError, match="public_url"):
-        sso_settings("sqlite://", public_url=url)
+    with pytest.raises(ValueError, match="WCAPI_PUBLIC_URL"):
+        sso_settings("sqlite://", public_url=url).check_sso()
 
 
 def test_unusable_alliance_file_stops_startup(replica_url: str, tmp_path: Path):

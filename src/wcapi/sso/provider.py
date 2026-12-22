@@ -312,6 +312,10 @@ class SsoProvider:
     async def load_authorization_code(
         self, client: OAuthClientInformationFull, authorization_code: str
     ) -> SsoCode | None:
+        # Known limit: RFC 6749 says an authorization code is single-use, but nothing is
+        # stored, so the same authorization code can be exchanged again until CODE_TTL ends.
+        # A second exchange also needs the PKCE verifier, and the authorization code lasts
+        # two minutes, so this is accepted rather than adding state that all workers share.
         claims = self._verify("code", authorization_code)
         if claims is None or claims["cid"] != _client_ref(client.client_id):
             return None
