@@ -119,6 +119,8 @@ require typing commands.
   `markup=False`.
 - Health checks depend on other code: the API is healthy when `/api/freshness` without a token
   returns 401, the sync process when it logs `pull ok`.
+- The API health check sends `HEALTH_CHECK_USER_AGENT` (`api/access_log.py`) so the API leaves
+  it out of the uvicorn access log. Only requests from loopback are left out.
 
 ### Deploy
 

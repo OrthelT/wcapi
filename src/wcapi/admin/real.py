@@ -29,6 +29,7 @@ from wcapi.admin.backend import (
     ServerError,
     UnitState,
 )
+from wcapi.api.access_log import HEALTH_CHECK_USER_AGENT
 
 if TYPE_CHECKING:
     from wcapi.admin.backend import Server
@@ -364,7 +365,10 @@ class RealServer:
         def fetch() -> int | None:
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
-                with opener.open(self.api_url, timeout=3) as response:
+                request = urllib.request.Request(
+                    self.api_url, headers={"User-Agent": HEALTH_CHECK_USER_AGENT}
+                )
+                with opener.open(request, timeout=3) as response:
                     return response.status
             except urllib.error.HTTPError as error:
                 return error.code

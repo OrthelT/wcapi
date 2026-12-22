@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.routing import Route
 
+from wcapi.api.access_log import SkipHealthCheckAccessLog, install_filter
 from wcapi.api.routers import doctrines, freshness, market
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
@@ -104,6 +105,8 @@ def create_app(
         expose_headers=["ETag", "Mcp-Session-Id"],
         max_age=600,
     )
+    app.add_middleware(SkipHealthCheckAccessLog)
+    install_filter()
     app.state.api_tokens = settings.api_tokens
     app.state.sso = sso
     if sso is not None:
