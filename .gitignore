@@ -24,3 +24,6 @@ dev.py
 message.md
 devfiles
 token.json
+wcapi_login.py
+# cf CLI cache (holds the account ID)
+.cloudflare/

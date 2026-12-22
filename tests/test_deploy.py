@@ -1,3 +1,4 @@
+import json
 import re
 import shutil
 import subprocess
@@ -84,6 +85,20 @@ def test_polkit_rule_names_exactly_the_units_the_tool_uses():
     assert set(re.findall(r'verb === "(\w+)"', rule)) == {"start", "restart"}
     assert 'subject.isInGroup("wcapi-admin")' in rule
     assert "polkit.Result.NO" not in rule.replace("NOT_HANDLED", "")
+
+
+def test_caddy_passes_the_real_client_address():
+    """The API trusts X-Forwarded-For from Caddy. If Caddy appended to the header instead of
+    replacing it, the API would log Cloudflare's address."""
+    text = (DEPLOY / "Caddyfile").read_text()
+    assert re.search(r"^\s*client_ip_headers CF-Connecting-IP$", text, re.M)
+    assert re.search(r"^\s*header_up X-Forwarded-For \{client_ip\}$", text, re.M)
+
+
+def test_rate_limit_covers_every_path_of_the_api_host():
+    host = re.search(r"^(\S+) \{$", (DEPLOY / "Caddyfile").read_text(), re.M)
+    [rule] = json.loads((DEPLOY / "cloudflare-rate-limit.json").read_text())["rules"]
+    assert host and rule["expression"] == f'(http.host eq "{host[1]}")'
 
 
 @pytest.mark.skipif(shutil.which("systemd-analyze") is None, reason="needs systemd-analyze")
