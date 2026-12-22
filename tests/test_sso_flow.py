@@ -567,6 +567,9 @@ def test_hosted_client_shows_which_site_gets_access_before_eve(client: TestClien
     assert "<b>web</b>" not in page.text and "Claude &lt;b&gt;web&lt;/b&gt;" in page.text
     assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
     assert '<form method="post" action="/consent">' in page.text
+    # With no-referrer, a real browser submits this form with "Origin: null" and gets a 403.
+    # The test client sends whatever Origin it is given, so check the header itself.
+    assert page.headers["referrer-policy"] == "same-origin"
     assert "login.eveonline.com" not in page.text  # EVE is reached only by approving
 
     approved = approve(client, request)

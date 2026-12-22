@@ -79,7 +79,9 @@ def _page(
         status_code=status,
         headers={
             "Cache-Control": "no-store",
-            "Referrer-Policy": "no-referrer",
+            # Not no-referrer: browsers then send "Origin: null" with the consent form, and
+            # `approve` refuses it. same-origin still tells other sites nothing.
+            "Referrer-Policy": "same-origin",
             # frame-ancestors: the consent page must not be shown inside another site's frame,
             # where a click could be steered.
             "Content-Security-Policy": (
