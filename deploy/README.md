@@ -316,8 +316,7 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
   alliance.
 - ESI being down does not sign users out: a renewal reuses the alliance ESI confirmed within
   the last 24 hours. New sign-ins fail until ESI is back.
-- `/callback` and `/register` take requests from anyone. The rate limits planned for the
-  Cloudflare proxy should cover them.
+- `/callback` and `/register` take requests from anyone. The Cloudflare rate limit covers them.
 
 ## API tokens
 
@@ -392,6 +391,34 @@ Keep settings files private. The API stores only token digests. The API
 refuses to start if a key is not a 64-character lowercase hex digest. With the setting empty
 or unset, every request gets 401. `wcapi-token` writes this line for you; you don't need to
 edit it by hand.
+
+## Cloudflare and the Hetzner firewall
+
+The hosted API is behind Cloudflare's proxy (`api` is a proxied DNS record). Three settings work
+together, and only the Caddyfile is installed from this repository:
+
+- **Hetzner firewall `web`**: accepts ports 80 and 443 only from Cloudflare's ranges, so a client
+  cannot skip the rate limit by connecting to the server's address. SSH and ICMP stay open.
+- **Rate limit** (`cloudflare-rate-limit.json`): Cloudflare answers 429 for 10 seconds to an IP
+  address that sends more than 300 requests to `api.wintercomarkets.space` in 10 seconds. It
+  counts per IP address and per Cloudflare location, so many clients together can still
+  overload the API.
+- **Caddyfile**: takes the client address from Cloudflare's `CF-Connecting-IP` header and passes
+  it to the API, so the API log shows clients instead of Cloudflare.
+
+Create the rate limit once, from your workstation. `--validate-only` checks it without saving:
+
+```bash
+cf rulesets create -z wintercomarkets.space --body @deploy/cloudflare-rate-limit.json --validate-only
+cf rulesets create -z wintercomarkets.space --body @deploy/cloudflare-rate-limit.json
+cf rulesets entrypoint get http_ratelimit -z wintercomarkets.space  # show the current rule
+```
+
+The Free plan allows one rate limiting rule, with a 10-second period and a 10-second block.
+
+Cloudflare rarely changes its ranges. When it does, requests through a new range time out.
+Compare `cf ips list` with the firewall (`hcloud firewall describe web`) and `deploy/Caddyfile`,
+and update both.
 
 ## Updating
 
