@@ -1,37 +1,89 @@
 # wcapi
 
 wcapi serves Winter Coalition market prices, orders and doctrine readiness through a
-read-only REST API and an MCP server. **Access is by invitation during alpha.**
-Endpoints and response formats may change.
+read-only REST API and an MCP server. **Access during alpha is for characters in the
+coalition's alliances.** Endpoints and response formats may change.
 
 ## For testers
 
-Ask the maintainer who invited you for a bearer token and the features you need.
-You can use the hosted service without installing wcapi or accessing the database.
+Sign in with an EVE character whose alliance has access. The alliances are listed in
+[authorized-users.json](authorized-users.json). You can use the hosted service without
+installing wcapi or accessing the database.
 
-### Check your access
+Signing in asks EVE only who the character is (the `publicData` scope). wcapi keeps no EVE
+token. It asks EVE's public API which alliance the character is in, at sign-in and again about
+once an hour while you stay signed in.
 
-In Bash, paste your token at the hidden prompt. The freshness endpoint works with
-any valid token. Expect HTTP 200 and a JSON object with refresh times in `tables`.
+### Sign in from an MCP client
+
+Add the server without a token. The client opens your browser the first time it connects;
+pick a character and approve. The client stores the sign-in and renews it.
+
+```bash
+claude mcp add --transport http wcapi https://api.wintercomarkets.space/mcp
+```
+
+In Claude Code, run `/mcp`, choose `wcapi` and authenticate. Other MCP clients that support
+OAuth work the same way. See [Connecting an MCP client](#connecting-an-mcp-client).
+
+### Sign in for scripts and curl
+
+Download the sign-in command once. It needs Python 3.10 or later and nothing else.
+
+```bash
+curl -fsS https://api.wintercomarkets.space/login.py -o wcapi_login.py
+python3 wcapi_login.py
+```
+
+Your browser opens. Pick a character and approve; the terminal then says who is signed in.
+The sign-in is saved in `~/.config/wcapi/token.json`, readable only by you.
+
+`python3 wcapi_login.py token` prints a valid access token and renews it when needed. The
+freshness endpoint works for everyone who is signed in. Expect HTTP 200 and a JSON object
+with refresh times in `tables`.
+
+```bash
+BASE=https://api.wintercomarkets.space
+AUTH="Authorization: Bearer $(python3 wcapi_login.py token)"
+curl -i -H "$AUTH" "$BASE/api/freshness"
+curl -H "$AUTH" "$BASE/api/market/stats?category_id=6"
+curl -H "$AUTH" "$BASE/api/doctrines"
+```
+
+An access token lasts one hour, so build `AUTH` again in long-running scripts. In Python,
+import the same file:
+
+```python
+from wcapi_login import access_token
+
+headers = {"Authorization": f"Bearer {access_token()}"}
+```
+
+A sign-in lasts 30 days from its last use. `python3 wcapi_login.py logout` deletes it. For a
+server other than the hosted one, pass `--api-url` or set `WCAPI_URL`.
+
+Explore the routes in the [interactive docs](https://api.wintercomarkets.space/docs).
+
+### Tokens without an EVE character
+
+A maintainer can issue a bearer token for a service that can't sign in with EVE. Such a token
+may be limited to some features. Use it the same way:
 
 ```bash
 read -rsp "API token: " WCAPI_TOKEN
 echo
-BASE=https://api.wintercomarkets.space
-AUTH="Authorization: Bearer $WCAPI_TOKEN"
-curl -i -H "$AUTH" "$BASE/api/freshness"
+curl -i -H "Authorization: Bearer $WCAPI_TOKEN" https://api.wintercomarkets.space/api/freshness
+unset WCAPI_TOKEN
 ```
 
-Try a request for a feature you have, or explore the [interactive docs](https://api.wintercomarkets.space/docs).
+### Errors
 
-```bash
-curl -H "$AUTH" "$BASE/api/market/stats?category_id=6"  # MARKETS
-curl -H "$AUTH" "$BASE/api/doctrines"                   # DOCTRINES
-unset AUTH WCAPI_TOKEN
-```
-
-- **401** means the token is missing or invalid. Check the bearer header and ask for a replacement if needed.
-- **403** means your token lacks the required feature. Ask the maintainer to change your access.
+- **401** means the token is missing, invalid or expired. Sign in again, or check the bearer
+  header.
+- **403** means a maintainer-issued token lacks the required feature. Ask the maintainer to
+  change its access.
+- **"No access for this character"** in the browser means the character's alliance is not on
+  the list. Sign in with a character in an alliance that is.
 
 To report a problem, include the route or MCP tool, expected and actual behavior,
 time with time zone, and HTTP status if available. Keep tokens, private data and
@@ -40,7 +92,7 @@ so a maintainer can replace them.
 
 ## Endpoints
 
-All are `GET` and need a bearer token. [openapi.json](openapi.json) has the full response shapes.
+All are `GET` and need a bearer token: an access token from EVE sign-in or a maintainer-issued token. [openapi.json](openapi.json) has the full response shapes.
 
 | Path | Feature | Returns |
 |---|---|---|
@@ -73,8 +125,8 @@ Responses carry `ETag` and `Cache-Control`; send `If-None-Match` to get a 304.
 ## MCP server
 
 The API also exposes a stateless Streamable HTTP [Model Context Protocol](https://modelcontextprotocol.io/)
-endpoint at `/mcp`. It uses the same bearer tokens and feature gates (`MARKETS`, `DOCTRINES`) as
-the REST API—no separate token or service is needed.
+endpoint at `/mcp`. It uses the same sign-in, bearer tokens and feature gates (`MARKETS`,
+`DOCTRINES`) as the REST API—no separate token or service is needed.
 
 | Tool | Feature | Purpose |
 |---|---|---|
@@ -97,9 +149,29 @@ the REST API—no separate token or service is needed.
 
 ### Connecting an MCP client
 
-Use this Claude Code example in a private configuration file. Replace the placeholder
-locally and keep the file out of version control. For a local server, use
-`http://127.0.0.1:8000/mcp`.
+With EVE sign-in, the client needs only the address. This is the Claude Code configuration;
+`claude mcp add --transport http wcapi https://api.wintercomarkets.space/mcp` writes the same.
+For a local server, use `http://localhost:8000/mcp`.
+
+```json
+{
+  "mcpServers": {
+    "wcapi": {
+      "type": "http",
+      "url": "https://api.wintercomarkets.space/mcp"
+    }
+  }
+}
+```
+
+The server follows the MCP authorization specification: a request without a token gets a 401
+that names `/.well-known/oauth-protected-resource/mcp`, and the client registers itself at
+`/register`. Clients on your own machine receive the sign-in on a `localhost` address. Hosted
+clients (claude.ai and ChatGPT connectors) work when their callback address is in
+`WCAPI_SSO_REDIRECT_ALLOWLIST`.
+
+To use a maintainer-issued token instead, add it as a header. Keep the file out of version
+control.
 
 ```json
 {
@@ -158,6 +230,12 @@ Save the local API token when it appears. In a second terminal, run
 `uv run uvicorn wcapi.api.main:app --reload` and open [local docs](http://127.0.0.1:8000/docs).
 Use `--env-file .env` for local token changes and restart the API afterward.
 
+To try EVE sign-in locally, register an application at
+[developers.eveonline.com](https://developers.eveonline.com/) with the callback
+`http://localhost:8000/callback` and the `publicData` scope. Set the four sign-in variables
+below in `.env`, with `WCAPI_PUBLIC_URL=http://localhost:8000`, and restart the API. Then run
+`uv run wcapi-login --api-url http://localhost:8000`.
+
 ### Settings
 
 Environment variables with the `WCAPI_` prefix, or a `.env` file. See `src/wcapi/config.py`.
@@ -171,6 +249,31 @@ Environment variables with the `WCAPI_` prefix, or a `.env` file. See `src/wcapi
 | `WCAPI_TURSO_AUTH_TOKEN` | none (required by sync) | Turso Cloud token |
 | `WCAPI_SYNC_INTERVAL_MINUTES` | `5` | Wait after each pull finishes |
 | `WCAPI_CORS_ALLOW_ORIGINS` | `["*"]` | JSON list of browser origins allowed to call the API |
+| `WCAPI_EVE_CLIENT_ID` | none | EVE application client ID |
+| `WCAPI_EVE_CLIENT_SECRET` | none | EVE application secret |
+| `WCAPI_PUBLIC_URL` | none | Address users reach the API at. The EVE callback is this plus `/callback` |
+| `WCAPI_SSO_SIGNING_KEY` | none | At least 32 random characters. Signs the tokens sign-in issues; changing it signs everyone out |
+| `WCAPI_AUTHORIZED_ALLIANCES_FILE` | `authorized-users.json` | Alliances whose characters may sign in |
+| `WCAPI_SSO_REDIRECT_ALLOWLIST` | Claude and ChatGPT connector callbacks | JSON list of non-localhost addresses a client may receive a sign-in at |
+
+EVE sign-in is on when the first four sign-in variables are set. Setting only some of them
+stops the API at startup with a message naming the missing ones.
+
+### Sign in with EVE
+
+wcapi is an OAuth authorization server that signs users in through EVE
+(`src/wcapi/sso/`). `/callback` exchanges EVE's code, validates the EVE token, reads the
+character ID, asks ESI for the character's alliance and checks it against
+`authorized-users.json`. wcapi then issues its own access token (1 hour) and refresh token
+(30 days). Each refresh asks ESI again, so a character that leaves the listed alliances loses
+access within about an hour.
+
+Nothing is stored. Client IDs, authorization codes and tokens are signed with
+`WCAPI_SSO_SIGNING_KEY`, so any API worker can verify them. One sign-in can't be revoked;
+changing the key signs everyone out. To change who has access, edit `authorized-users.json`
+and deploy; the API reads it at startup.
+
+See the [deployment guide](deploy/README.md#eve-sso-sign-in) for production setup.
 
 ### API tokens
 

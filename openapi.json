@@ -1107,7 +1107,7 @@
     },
     "securitySchemes": {
       "HTTPBearer": {
-        "description": "API token issued by the wcapi operator",
+        "description": "Access token from EVE SSO sign-in, or an API token issued by the wcapi operator",
         "scheme": "bearer",
         "type": "http"
       }

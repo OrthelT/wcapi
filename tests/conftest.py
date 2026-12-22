@@ -3,6 +3,7 @@ import os
 import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 import turso
@@ -10,6 +11,9 @@ from fastapi.testclient import TestClient
 
 from wcapi.api.main import create_app
 from wcapi.config import ApiUser, Settings
+
+if TYPE_CHECKING:
+    from sso_util import Live
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -79,3 +83,12 @@ API_TOKENS = {
 def replica_client(replica_url: str) -> Iterator[TestClient]:
     with TestClient(create_app(Settings(database_url=replica_url, api_tokens=API_TOKENS))) as c:
         yield c
+
+
+@pytest.fixture
+def live(replica_url: str) -> Iterator["Live"]:
+    """The API with EVE SSO sign-in on, listening on a local port (see sso_util.live_server)."""
+    from sso_util import live_server
+
+    with live_server(replica_url) as server:
+        yield server
