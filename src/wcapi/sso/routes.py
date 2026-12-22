@@ -128,6 +128,7 @@ def build_sso(
         redirect_allowlist=settings.sso_redirect_allowlist,
         features=features,
         consent_url=public_url + CONSENT_PATH,
+        esi_grace=settings.esi_grace_hours * 60 * 60,
         clock=clock,
     )
 

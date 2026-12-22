@@ -40,9 +40,6 @@ REFRESH_TTL = 30 * 24 * 60 * 60
 CODE_TTL = 2 * 60
 # Time to pick a character and approve on EVE's page.
 STATE_TTL = 10 * 60
-# ESI has daily downtime. A refresh during an outage reuses the alliance ESI last confirmed,
-# if that confirmation is no older than this.
-ESI_GRACE = 24 * 60 * 60
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 CLIENT_AUTH_METHODS = frozenset({"none", "client_secret_post", "client_secret_basic"})
@@ -106,6 +103,7 @@ class SsoProvider:
         redirect_allowlist: list[str],
         features: frozenset[str],
         consent_url: str,
+        esi_grace: float,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._signer = signer
@@ -114,6 +112,9 @@ class SsoProvider:
         self._consent_url = consent_url
         self._allowlist = frozenset(filter(None, map(_normalize, redirect_allowlist)))
         self._features = features
+        # Seconds an ESI alliance confirmation stays usable while ESI is down
+        # (Settings.esi_grace_hours).
+        self._esi_grace = esi_grace
         self._clock = clock
 
     # --- helpers ---------------------------------------------------------------------------
@@ -405,7 +406,7 @@ class SsoProvider:
             alliance_id = await self._eve.alliance_of(int(character_id))
             checked_at = now
         except EveUnavailable:
-            if now - refresh_token.checked_at > ESI_GRACE:
+            if now - refresh_token.checked_at > self._esi_grace:
                 log.warning("refresh refused: %s, ESI has not confirmed the alliance in time", who)
                 raise TokenError(
                     "invalid_grant", "EVE's API could not confirm the character's alliance"

@@ -3,7 +3,7 @@ from functools import lru_cache
 from typing import Any, Self
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, SecretStr, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     authorized_alliances_file: str = "authorized-users.json"
     # Non-localhost addresses a client may ask the sign-in result to be sent to.
     sso_redirect_allowlist: list[str] = DEFAULT_SSO_REDIRECT_ALLOWLIST
+    # ESI has daily downtime. A refresh during an ESI outage reuses the alliance ESI last
+    # confirmed, if that confirmation is no older than this many hours. 0 refuses every
+    # refresh while ESI is down.
+    esi_grace_hours: float = Field(default=24, ge=0)
 
     @field_validator(*_SSO_REQUIRED, mode="before")
     @classmethod

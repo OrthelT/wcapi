@@ -464,6 +464,28 @@ def test_refresh_survives_a_short_esi_outage_but_not_a_long_one(
     assert third.status_code == 200
 
 
+def test_esi_grace_hours_sets_how_long_a_refresh_survives_an_esi_outage(
+    replica_url: str, fake: FakeEve, clock: Clock
+):
+    settings = sso_settings(replica_url, api_tokens=API_TOKENS, esi_grace_hours=2)
+    with TestClient(create_app(settings, eve_transport=fake.transport, clock=clock)) as client:
+        tokens = sign_in(client)
+        fake.esi_down = True
+
+        clock.advance(1 * HOUR)
+        first = refresh(client, tokens["client_id"], tokens["refresh_token"])
+        assert first.status_code == 200, first.text
+
+        clock.advance(2 * HOUR)  # 3 hours since ESI confirmed the alliance
+        second = refresh(client, tokens["client_id"], first.json()["refresh_token"])
+        assert second.status_code == 400 and second.json()["error"] == "invalid_grant"
+
+
+def test_esi_grace_hours_cannot_be_negative():
+    with pytest.raises(ValidationError):
+        Settings(esi_grace_hours=-1)
+
+
 # --- settings ------------------------------------------------------------------------------
 
 
