@@ -137,3 +137,14 @@ tool's Update fast-forwards the server to `origin/main` and installs `deploy/*.s
 `tests/conftest.py` builds a small replica from `tests/fixtures/` and removes `.env` and `WCAPI_*`
 values, so tests see only the `Settings` they pass. Admin UI tests drive `AdminApp` with
 `SimServer` and Textual's `run_test`; `SimServer` uses a simulated clock.
+
+## Terminology
+
+Use explicit, canonical names consistently across code, documentation, and chat.
+Do not rotate synonyms or use shorthand, even when the meaning seems obvious
+from context. Prefer repetition over ambiguity.
+
+For example, when working with OAuth:
+- `JWT claim` instead of `claim`
+- `access token` or `refresh token` instead of `token`
+- `authorization code` instead of `code`
