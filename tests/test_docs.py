@@ -48,6 +48,13 @@ def test_docs_page_is_set_up_for_the_built_in_client(client: TestClient):
     assert "swaggerUIRedirectOauth2" in client.get("/docs/oauth2-redirect").text
 
 
+def test_docs_page_shows_the_eve_login_button(client: TestClient):
+    src = re.search(r'src: "(/docs/[^"]+\.png)"', client.get("/docs").text)
+    assert src
+    image = client.get(src[1])
+    assert image.status_code == 200 and image.headers["content-type"] == "image/png"
+
+
 def test_docs_page_loads_only_fixed_versions_of_swagger_ui(client: TestClient):
     """The script handles the user's access token, and the page depends on its internals."""
     page = client.get("/docs").text

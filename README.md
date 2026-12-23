@@ -63,9 +63,9 @@ A sign-in lasts 30 days from its last use. `python3 wcapi_login.py logout` delet
 server other than the hosted one, pass `--api-url` or set `WCAPI_URL`.
 
 Explore the routes in the [interactive docs](https://api.wintercomarkets.space/docs). To call
-them from that page, click Authorize and sign in with EVE in the window that opens. This sign-in
-lasts an hour or until you reload the page; after an hour, log out in the same place and sign in
-again. The page does not take maintainer-issued tokens; use those with `curl` or in a script.
+them from that page, click Authorize, then the EVE login button, and sign in in the window that
+opens. This sign-in lasts an hour or until you reload the page; after an hour, log out in the
+same place and sign in again. The page does not take maintainer-issued tokens; use those with `curl` or in a script.
 
 ### Tokens without an EVE character
 
