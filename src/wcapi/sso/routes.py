@@ -31,6 +31,8 @@ CONSENT_PATH = "/consent"
 # Long enough to sign in at EVE and, if the first character is refused, to try another.
 APPROVAL_COOKIE_SECONDS = 30 * 60
 MCP_PATH = "/mcp"
+# Where Swagger UI receives the sign-in started on /docs (`api/docs.py`).
+DOCS_REDIRECT_PATH = "/docs/oauth2-redirect"
 # The sign-in command for REST users, served so they can run it without installing wcapi.
 LOGIN_SCRIPT = Path(__file__).parents[1] / "login.py"
 
@@ -128,6 +130,7 @@ def build_sso(
         redirect_allowlist=settings.sso_redirect_allowlist,
         features=features,
         consent_url=public_url + CONSENT_PATH,
+        docs_redirect_url=public_url + DOCS_REDIRECT_PATH,
         esi_grace=settings.esi_grace_hours * 60 * 60,
         clock=clock,
     )

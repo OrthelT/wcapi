@@ -1,4 +1,5 @@
-from wcapi.api.main import app
+import json
+
 from wcapi.api.openapi import SPEC_PATH, render
 
 
@@ -10,6 +11,6 @@ def test_committed_openapi_matches_app():
 
 
 def test_routes_declare_bearer_security():
-    spec = app.openapi()
+    spec = json.loads(render())
     for path in ("/api/freshness", "/api/market/stats", "/api/doctrines"):
         assert spec["paths"][path]["get"]["security"] == [{"HTTPBearer": []}], path
