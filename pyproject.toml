@@ -3,6 +3,7 @@ name = "wcapi"
 version = "0.3.0b1"
 description = "Winter Coalition market and doctrine data served through our own OpenAPI REST API"
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.128.8",
@@ -14,9 +15,10 @@ dependencies = [
     # [crypto] verifies the RS256 signature on EVE's access tokens.
     "pyjwt[crypto]>=2.10",
     "pyturso>=0.6.0",
-    # pyturso 0.8.1 aioturso dialect only works with 2.0.45 (missing `has_stop` on 2.0.46+)
+    "requests>=2.34.2",
     "sqlalchemy[asyncio]==2.0.45",
     "textual>=8.2,<9",
+    "urllib3>=2.8.1",
     "uvicorn>=0.34",
 ]
 

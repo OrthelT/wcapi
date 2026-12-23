@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sign in to wcapi with EVE from a terminal: `wcapi-login`. See README.md "Sign in with EVE".
+"""Sign in to wcapi with EVE from a terminal: `wcapi-login`. See README.md "Authentication".
 
     wcapi-login           open the browser, sign in with EVE, save the token
     wcapi-login token     print a valid access token, refreshing it when needed

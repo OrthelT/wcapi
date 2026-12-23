@@ -98,7 +98,7 @@ API_ENV_TEXT = """\
 WCAPI_REPLICA_PATH=/opt/esi-api/data/wcmktnewkeep.db
 
 # Bearer tokens: SHA-256 hex digest of each token -> its user. Don't edit by hand; run
-# wcapi-token (see README.md "API tokens"). {} means every request gets 401.
+# wcapi-token (see docs/deployment.md "API tokens"). {} means every request gets 401.
 WCAPI_API_TOKENS={}
 
 # JSON list. "*" is fine while auth is bearer tokens only.

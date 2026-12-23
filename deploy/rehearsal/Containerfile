@@ -6,7 +6,7 @@ RUN apt-get update \
         systemd systemd-sysv dbus polkitd git sudo curl ca-certificates openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
-# uv, as in deploy/README.md "First deploy" step 2.
+# uv, as in docs/deployment.md "First deploy" step 2.
 RUN curl -LsSf https://astral.sh/uv/install.sh \
     | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh \
     && /usr/local/bin/uv --version

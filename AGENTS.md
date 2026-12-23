@@ -3,8 +3,9 @@
 This file provides guidance to coding agents when working with code in this repository.
 
 wcapi serves EVE Online market prices, orders and doctrine readiness through a read-only REST
-API and an MCP server. `README.md` documents the endpoints, MCP tools, readiness fields and
-`WCAPI_*` settings. `deploy/README.md` documents the production server.
+API and an MCP server. `README.md` documents the endpoints and readiness fields, `docs/mcp.md`
+documents MCP client setup and tools, `docs/developers.md` documents local development and
+`WCAPI_*` settings, and `docs/deployment.md` documents the production server.
 
 ## Commands
 
@@ -68,7 +69,7 @@ names and query logic, but authenticate separately. Both resolve a bearer token 
   in `api/routers/doctrines.py`; change them there so REST and MCP stay the same.
 
 A new MCP tool also needs an entry in the server `instructions` (`mcp/server.py`), the tool table
-in `README.md` and the tool name set in `tests/test_mcp.py`. A new feature name needs `FEATURES`
+in `docs/mcp.md` and the tool name set in `tests/test_mcp.py`. A new feature name needs `FEATURES`
 and `FEATURE_HELP` in `tokens.py`. A new served table needs `SERVED_TABLES` (`api/freshness.py`)
 and fixture rows.
 

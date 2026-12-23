@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run as root inside the rehearsal container (see README.md here). Builds the API server as it is
-# before wcapi-admin setup: deploy/README.md "First deploy" steps 1, 4, 5 and 6 as they are on
+# before wcapi-admin setup: docs/deployment.md "First deploy" steps 1, 4, 5 and 6 as they are on
 # main before the wcapi-admin branch, with "GitHub" replaced by the bare repository /srv/wcapi.git.
 # Never run this on a real server.
 set -euo pipefail

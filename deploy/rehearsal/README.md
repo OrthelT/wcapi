@@ -7,7 +7,7 @@ server.
 ## Files
 
 - `Containerfile`: Ubuntu 26.04 with systemd, dbus, polkitd, git, sudo, curl and uv (installed as
-  in `deploy/README.md` "First deploy" step 2). Its command is `/sbin/init`.
+  in `docs/deployment.md` "First deploy" step 2). Its command is `/sbin/init`.
 - `prepare.sh`: run inside the container as root. It builds the server as it is before setup:
   "First deploy" steps 1, 4, 5 and 6 as they are on `main` before the wcapi-admin branch, with
   these changes:

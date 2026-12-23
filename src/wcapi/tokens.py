@@ -1,5 +1,5 @@
 """Token admin entry point: `wcapi-token add|revoke|list|set-features|replace`.
-See README.md "API tokens".
+See docs/deployment.md "API tokens".
 
 Edits the `WCAPI_API_TOKENS=` line of a settings file (default `/etc/wcapi/esi-api.env`, the
 production file) and leaves every other line as it was. Only the SHA-256 digest is written;

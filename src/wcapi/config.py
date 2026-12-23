@@ -53,11 +53,12 @@ class Settings(BaseSettings):
 
     # Bearer tokens the API accepts: SHA-256 hex digest of each token -> its user. The tokens
     # themselves are never stored, so a leaked settings file exposes none. Empty means every
-    # request gets 401. README.md "API tokens" shows how to issue one.
+    # request gets 401. docs/deployment.md "API tokens" shows how to issue one.
     api_tokens: dict[str, ApiUser] = {}
 
-    # EVE SSO sign-in (README.md "Sign in with EVE"). It is on when the next four are all set;
-    # setting only some of them is an error. With none set, only api_tokens grant access.
+    # EVE SSO sign-in (docs/developers.md "How EVE SSO Sign-In Works"). It is on when the next
+    # four are all set; setting only some of them is an error. With none set, only api_tokens
+    # grant access.
     # Credentials of the EVE application registered at developers.eveonline.com.
     eve_client_id: str | None = None
     eve_client_secret: SecretStr | None = None

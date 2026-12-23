@@ -1,5 +1,7 @@
 # Deploying to the VPS
 
+This guide covers deploying and managing the live production server. For local development, testing, and the full settings reference, see the [Developer Guide](developers.md).
+
 These instructions target Ubuntu 26.04. Use a trusted administrator account with
 `sudo` access. Read [What this access allows](#what-this-access-allows) before setup.
 Keep an SSH session open and run `cd /` so the service account can access the working directory.
@@ -14,13 +16,13 @@ Layout:
 | `/opt/esi-api/data` | `api` | replica `wcmktnewkeep.db` and its sync files (the only writable path for the services) |
 | `/etc/wcapi` | `root:wcapi-admin`, mode 2770 | folder for the two settings files |
 | `/etc/wcapi/esi-api.env` | `root:wcapi-admin`, mode 660 | settings for both services |
-| `/etc/wcapi/wcapi-sync.env` | `root:wcapi-admin`, mode 660 | Turso Cloud URL and token, read by `wcapi-sync` only |
+| `/etc/wcapi/wcapi-sync.env` | `root:wcapi-admin`, mode 660 | Turso Cloud URL and Turso auth token, read by `wcapi-sync` only |
 
 Two services run from the same checkout:
 
 - `wcapi-sync` pulls Turso Cloud changes into the replica every 5 minutes. It is the only writer.
   Its first run downloads the whole database (about 214 MB).
-- `esi-api` serves `/api` on `127.0.0.1:8000` with 2 uvicorn workers. Caddy proxies to it. It
+- `esi-api` serves `/api` and `/mcp` on `127.0.0.1:8000` with 2 uvicorn workers. Caddy proxies to it. It
   refuses to start until the replica file exists.
 
 ## First deploy
@@ -71,10 +73,10 @@ sudo install -m 660 -o root -g wcapi-admin /opt/esi-api/app/deploy/wcapi-sync.en
 sudo nano /etc/wcapi/wcapi-sync.env   # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
 ```
 
-Type the Turso token into the editor rather than passing it on a command line, where it would
+Type the Turso auth token into the editor rather than passing it on a command line, where it would
 land in shell history.
 
-Issue API tokens with `wcapi-token` (see "API tokens" below) once the services run.
+Enable [EVE SSO sign-in](#eve-sso-sign-in) (and issue any service [API tokens](#api-tokens) if needed) once the services run.
 
 ### 6. Sync first, then the API
 
@@ -86,7 +88,7 @@ journalctl -u wcapi-sync -f   # wait for "pull ok", then Ctrl-C
 sudo ls -l /opt/esi-api/data  # wcmktnewkeep.db (about 214 MB) and its sync files
 
 sudo systemctl enable --now esi-api
-curl -i http://127.0.0.1:8000/api/freshness  # expect 401 without a token
+curl -i http://127.0.0.1:8000/api/freshness  # expect 401 without an access token
 ```
 
 ### 7. Caddy (TLS and reverse proxy)
@@ -119,18 +121,18 @@ sudo usermod -aG api,systemd-journal "$(id -un)"
 sudo /opt/esi-api/app/deploy/wcapi-setup.sh
 ```
 
-Disconnect and reconnect. Use [API tokens](#api-tokens) to issue a test token.
+Disconnect and reconnect. Configure [EVE SSO sign-in](#eve-sso-sign-in) (or use [API tokens](#api-tokens) to issue a service token).
 
 ### 9. Check from your workstation
 
-Test the hosted API using the [tester instructions](../README.md#check-your-access).
+Test the hosted API using the [getting started instructions](../README.md#getting-started).
 To check caching, repeat an authorized request with the returned `ETag` in the
 `If-None-Match` header. Expect HTTP 304 if the response has not changed.
 
 ## Managing the server with wcapi-admin
 
 Use `wcapi-admin` to check service status, update or roll back the deployment,
-restart services, inspect logs, manage tokens and change sync or CORS settings.
+restart services, inspect logs, manage API tokens and change sync or CORS settings.
 
 ### Open it
 
@@ -168,7 +170,7 @@ The administrator needs the following permissions. Treat this account as root-eq
 | Restart `esi-api`, `wcapi-sync` | manage those two units | polkit rule for group `wcapi-admin`, limited to `start` and `restart` on those two units |
 | Check for a new version | run `git fetch` as `api` | one-shot unit `wcapi-fetch` (runs as `api`); the polkit rule lets the group start it |
 | Update; put back the previous version | run git and uv as `api`, then install service files and restart as root | one-shot units `wcapi-update` and `wcapi-rollback` (run as `api`). When either succeeds, systemd starts `wcapi-apply` (runs as root). The polkit rule lets the group start `wcapi-update`, `wcapi-rollback` and `wcapi-fetch` only |
-| Tokens and settings | write the two settings files | the files live in `/etc/wcapi/` (`root:wcapi-admin`, mode 2770); the files are mode 660 |
+| API tokens and settings | write the two settings files | the files live in `/etc/wcapi/` (`root:wcapi-admin`, mode 2770); the files are mode 660 |
 
 The polkit rule does not allow `stop`, `enable`, `disable` or any other unit. The units take no
 parameters, and the previous version is kept as a git ref in the checkout
@@ -217,7 +219,7 @@ the previous version, a second run of the script brings back the version you put
 
 ### Undo
 
-Use undo only on a server that setup migrated from the old layout. On a server deployed fresh from this README, the saved service files already read `/etc/wcapi`, so there is nothing to go back to: undo says so and changes nothing.
+Use undo only on a server that setup migrated from the old layout. On a server deployed fresh from this guide, the saved service files already read `/etc/wcapi`, so there is nothing to go back to: undo says so and changes nothing.
 
 ```bash
 sudo /opt/esi-api/app/deploy/wcapi-setup.sh --undo
@@ -234,25 +236,25 @@ rule is installed. With the rule in place and a job's file missing, a member of 
 could start a temporary unit with that job's name. Use `--undo` to remove everything.
 
 After `--undo`, `.bak` copies of the settings may remain in `/etc/wcapi`. If any remain, undo leaves the `/etc/wcapi` folder in place. They contain
-passwords: the Turso credential and API tokens. The undo message prints the `sudo rm` command
+secrets: the Turso auth token and API token digests. The undo message prints the `sudo rm` command
 that deletes them.
 
 ### What this access allows
 
 **Treat membership in `wcapi-admin`, control of the service account and write access
-to the deployed branch as root-equivalent.** The admin group can read the Turso credential,
+to the deployed branch as root-equivalent.** The admin group can read the Turso auth token,
 replace service settings and restart services. The service account owns the checkout,
 and updates and rollbacks install service units from that checkout as root.
 
 Limit these permissions to trusted administrators. Review changes before merging into
-the deployment branch. Testers need only a bearer token. Removing passwordless sudo
+the deployment branch. Regular API users only need EVE SSO sign-in (or a scoped API token for headless services). Removing passwordless sudo
 alone does not isolate the service account from the deployment process.
 
 ## EVE SSO sign-in
 
 With sign-in on, users in the alliances listed in `authorized-users.json` sign in with an EVE
-character and need no token from you. API tokens keep working next to it. The root
-[README](../README.md#for-testers) shows what users do.
+character and need no manual API token. Manual API tokens keep working alongside it for headless services. The root
+[README](../README.md#using-the-api) shows what end users do.
 
 ### Turn it on
 
@@ -293,7 +295,7 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
   merge, and run Update in `wcapi-admin`. The API reads the file at startup. Characters of a
   removed alliance lose access when the API restarts.
 - **A character leaves a listed alliance:** nothing to do. wcapi asks ESI again each time a
-  sign-in is renewed, at least once an hour.
+  refresh token is exchanged, at least once an hour.
 - **Sign everyone out:** change `WCAPI_SSO_SIGNING_KEY` and restart the API. One sign-in can't
   be revoked on its own, because sign-ins are not stored.
 - **See who signed in:** the API log has a line per sign-in and per refusal, with the
@@ -312,39 +314,44 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
   anyone can send a user a sign-in link and EVE's page names only wcapi. The sign-in completes
   only in the browser that approved on that page. Clients on the user's own machine and wcapi's
   own docs page go straight to EVE.
-- Renewing a sign-in does not cancel the token it replaces. A copied refresh token works until
+- Renewing a sign-in does not cancel the refresh token it replaces. A copied refresh token works until
   it expires (30 days) or the signing key changes, as long as the character stays in a listed
   alliance.
-- ESI being down does not sign users out: a renewal reuses the alliance ESI confirmed within
-  the last 24 hours. New sign-ins fail until ESI is back.
+- **ESI outages:** ESI being down does not sign users out. A refresh token exchange reuses the
+  alliance ESI confirmed within the last `WCAPI_ESI_GRACE_HOURS` hours (default `24`; set to `0`
+  to refuse every refresh during an ESI outage). New sign-ins fail until ESI is back.
 - `/callback` and `/register` take requests from anyone. The Cloudflare rate limit covers them.
 
 ## API tokens
 
-Every API route needs a bearer token: an access token from EVE sign-in (above) or a token you
-issue here, for a service that can't sign in with EVE or that should reach only some features.
-The way to issue, change and revoke tokens on the production server is `wcapi-admin`, menu
+Every API route needs a bearer credential: an access token from EVE SSO sign-in (above) or an API token you
+issue here for a service that can't sign in with EVE or should reach only some features.
+The way to issue, change and revoke API tokens on the production server is `wcapi-admin`, menu
 entry "API tokens". The tool restarts the API for you
 after each change.
 
-- **New** asks for a name and shows a checkbox for each feature. It then shows the token once,
+- **New** asks for a name and shows a checkbox for each feature. It then shows the API token once,
   in a highlighted box. Copy it before you leave the screen.
-- **Change access** edits the features and keeps the same token.
-- **Replace** issues a new token with the same name and access. The old token stops working.
-  Use it when a token is lost or leaked.
-- **Revoke** deletes a token.
+- **Change access** edits the features and keeps the same API token.
+- **Replace** issues a new API token with the same name and access. The old API token stops working.
+  Use it when an API token is lost or leaked.
+- **Revoke** deletes an API token.
 
 | Feature | Routes it unlocks |
 |---|---|
-| `MARKETS` | `/api/market/*` |
-| `DOCTRINES` | `/api/doctrines*`, `/api/fits/*` |
-| none | `/api/freshness` only (every token can call it) |
+| `MARKETS` | `/api/market/*` and MCP market tools |
+| `DOCTRINES` | `/api/doctrines*`, `/api/fits/*` and MCP doctrine tools |
+| none | `/api/freshness` and `get_freshness` only (every valid credential can call it) |
 
-Send the new token to the person privately. The server keeps only its SHA-256 digest, so if the
-token is lost, replace it. Each username can hold one token. Names can use letters, digits, `.`,
+Send the new API token to the recipient privately. The server keeps only its SHA-256 digest, so if the
+API token is lost, replace it. Each username can hold one API token. Names can use letters, digits, `.`,
 `_` and `-`.
 
-Use the [access check](../README.md#check-your-access) to verify the token.
+Verify a newly issued API token with:
+
+```bash
+curl -i -H "Authorization: Bearer <API token>" https://api.wintercomarkets.space/api/freshness
+```
 
 ### Token commands
 
@@ -353,15 +360,15 @@ of the API's settings file, `/etc/wcapi/esi-api.env`. Members of the `wcapi-admi
 write that file, so no `sudo` is needed. Run these on the **API server**, then restart the API.
 
 ```bash
-/opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES   # prints the token once
-/opt/esi-api/app/.venv/bin/wcapi-token set-features alice-frontend MARKETS    # change access, keep the token
-/opt/esi-api/app/.venv/bin/wcapi-token replace alice-frontend                 # new token, same access
-/opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend                  # delete a token
-/opt/esi-api/app/.venv/bin/wcapi-token list                                   # who has a token, and their features
+/opt/esi-api/app/.venv/bin/wcapi-token add alice-frontend MARKETS DOCTRINES   # prints the API token once
+/opt/esi-api/app/.venv/bin/wcapi-token set-features alice-frontend MARKETS    # change access, keep the API token
+/opt/esi-api/app/.venv/bin/wcapi-token replace alice-frontend                 # new API token, same access
+/opt/esi-api/app/.venv/bin/wcapi-token revoke alice-frontend                  # delete an API token
+/opt/esi-api/app/.venv/bin/wcapi-token list                                   # who has an API token, and their features
 systemctl restart esi-api                                                     # after any change
 ```
 
-The command prints the token once:
+The command prints the API token once:
 
 ```
 Added 'alice-frontend' with features: DOCTRINES MARKETS
@@ -374,23 +381,23 @@ Token: 3q2-Xv...
 |---|---|
 | `Can't read /etc/wcapi/esi-api.env. Your account needs the wcapi-admin group.` | Your account is not in the group, or your session is older than the membership. Disconnect and reconnect. |
 | `/etc/wcapi/esi-api.env does not exist.` | You ran it on your workstation. SSH to the server, or pass `--env-file .env`. |
-| `'alice-frontend' already has a token.` | Revoke the old token first, or use `replace`. |
+| `'alice-frontend' already has a token.` | Revoke the old API token first, or use `replace`. |
 | `The key for '<caller>' ... is not a SHA-256 digest` | The file still has the `<digest>` placeholder from the example. Remove that entry from `/etc/wcapi/esi-api.env`. |
-| `curl` returns 401 | The API hasn't been restarted, or the token was mistyped. |
-| `curl` returns 403 | The token lacks the feature that route needs. |
+| `curl` returns 401 | The API hasn't been restarted, or the API token was mistyped. |
+| `curl` returns 403 | The API token lacks the feature that route needs. |
 
 ### How tokens are stored
 
 `WCAPI_API_TOKENS` is one JSON object on one line that maps the SHA-256 hex digest of each
-token to its user:
+API token to its user:
 
 ```
 WCAPI_API_TOKENS={"<digest>":{"username":"alice-frontend","features":["DOCTRINES","MARKETS"]}}
 ```
 
-Keep settings files private. The API stores only token digests. The API
-refuses to start if a key is not a 64-character lowercase hex digest. With the setting empty
-or unset, every request gets 401. `wcapi-token` writes this line for you; you don't need to
+Keep settings files private. The API stores only SHA-256 digests of API tokens. The API
+refuses to start if a key is not a 64-character lowercase hex digest. With `WCAPI_API_TOKENS` empty
+and EVE SSO sign-in off, every request gets 401. `wcapi-token` writes this line for you; you don't need to
 edit it by hand.
 
 ## Cloudflare and the Hetzner firewall
@@ -400,7 +407,7 @@ together, and only the Caddyfile is installed from this repository:
 
 - **Hetzner firewall `web`**: accepts ports 80 and 443 only from Cloudflare's ranges, so a client
   cannot skip the rate limit by connecting to the server's address. SSH and ICMP stay open.
-- **Rate limit** (`cloudflare-rate-limit.json`): Cloudflare answers 429 for 10 seconds to an IP
+- **Rate limit** (`deploy/cloudflare-rate-limit.json`): Cloudflare answers 429 for 10 seconds to an IP
   address that sends more than 300 requests to `api.wintercomarkets.space` in 10 seconds. It
   counts per IP address and per Cloudflare location, so many clients together can still
   overload the API.
@@ -423,7 +430,7 @@ and update both.
 
 ## Updating
 
-Use wcapi-admin → Update. **If this server has not run `deploy/wcapi-setup.sh` yet, do not use the commands below; run the setup script, which performs the first rollout.** Start with the "First time only" step in "Set it up": the script is not on the server until then.
+Use `wcapi-admin` → Update. **If this server has not run `deploy/wcapi-setup.sh` yet, do not use the commands below; run the setup script, which performs the first rollout.** Start with the "First time only" step in "Set it up": the script is not on the server until then.
 
 The update only fast-forwards. If the checkout on the server has local changes, the tool says so
 and stops. If an update changes a file in `deploy/` that `wcapi-apply` does not install (the
