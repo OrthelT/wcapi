@@ -298,10 +298,11 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
   be revoked on its own, because sign-ins are not stored.
 - **See who signed in:** the API log has a line per sign-in and per refusal, with the
   character name and ID.
-- **Hosted clients (claude.ai, ChatGPT connectors):** their callback address must be in
-  `WCAPI_SSO_REDIRECT_ALLOWLIST`. The default lists Claude's two addresses and ChatGPT's fixed
-  one. ChatGPT may show a different address for your connector; add that exact address.
-  Clients on the user's own machine (Claude Code, Codex, `wcapi-login`) need no entry.
+- **Hosted clients (claude.ai, ChatGPT connectors, Antigravity):** their callback address must
+  be in `WCAPI_SSO_REDIRECT_ALLOWLIST`. The default lists Claude's two addresses, ChatGPT's
+  fixed one and Antigravity's two. ChatGPT may show a different address for your connector; add
+  that exact address. Clients on the user's own machine (Claude Code, Codex, `wcapi-login`) need
+  no entry.
 
 ### What sign-in does and does not protect
 

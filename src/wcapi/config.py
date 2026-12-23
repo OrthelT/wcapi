@@ -11,10 +11,13 @@ SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 # Where hosted AI clients receive the sign-in result. Terminal clients use localhost, which is
 # always allowed; any other address must be listed. Claude documents both hosts; ChatGPT uses
 # this fixed address for servers that identify their issuer, and a per-server address otherwise.
+# Antigravity uses the first of its two addresses locally and the second for Remote Agents.
 DEFAULT_SSO_REDIRECT_ALLOWLIST = [
     "https://claude.ai/api/mcp/auth_callback",
     "https://claude.com/api/mcp/auth_callback",
     "https://chatgpt.com/connector_platform_oauth_redirect",
+    "https://antigravity.google/oauth-callback",
+    "https://antigravity.google.com/oauth/callback",
 ]
 _SSO_REQUIRED = ("eve_client_id", "eve_client_secret", "public_url", "sso_signing_key")
 MIN_SIGNING_KEY_LENGTH = 32

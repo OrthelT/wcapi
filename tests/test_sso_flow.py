@@ -220,6 +220,8 @@ def test_callback_when_eve_or_esi_is_down(client: TestClient, fake: FakeEve):
         "https://claude.ai/api/mcp/auth_callback",
         "https://claude.com/api/mcp/auth_callback",
         "https://chatgpt.com/connector_platform_oauth_redirect",
+        "https://antigravity.google/oauth-callback",
+        "https://antigravity.google.com/oauth/callback",
     ],
 )
 def test_localhost_and_listed_redirects_can_register(client: TestClient, redirect_uri: str):

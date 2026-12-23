@@ -167,7 +167,7 @@ For a local server, use `http://localhost:8000/mcp`.
 The server follows the MCP authorization specification: a request without a token gets a 401
 that names `/.well-known/oauth-protected-resource/mcp`, and the client registers itself at
 `/register`. Clients on your own machine receive the sign-in on a `localhost` address. Hosted
-clients (claude.ai and ChatGPT connectors) work when their callback address is in
+clients (claude.ai and ChatGPT connectors, Antigravity) work when their callback address is in
 `WCAPI_SSO_REDIRECT_ALLOWLIST`.
 
 To use a maintainer-issued token instead, add it as a header. Keep the file out of version
@@ -254,7 +254,7 @@ Environment variables with the `WCAPI_` prefix, or a `.env` file. See `src/wcapi
 | `WCAPI_PUBLIC_URL` | none | Address users reach the API at. The EVE callback is this plus `/callback` |
 | `WCAPI_SSO_SIGNING_KEY` | none | At least 32 random characters. Signs the tokens sign-in issues; changing it signs everyone out |
 | `WCAPI_AUTHORIZED_ALLIANCES_FILE` | `authorized-users.json` | Alliances whose characters may sign in |
-| `WCAPI_SSO_REDIRECT_ALLOWLIST` | Claude and ChatGPT connector callbacks | JSON list of non-localhost addresses a client may receive a sign-in at |
+| `WCAPI_SSO_REDIRECT_ALLOWLIST` | Claude, ChatGPT and Antigravity callbacks | JSON list of non-localhost addresses a client may receive a sign-in at |
 
 EVE sign-in is on when the first four sign-in variables are set. Setting only some of them
 stops the API at startup with a message naming the missing ones.
