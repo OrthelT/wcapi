@@ -301,8 +301,8 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
 - **Hosted clients (claude.ai, ChatGPT connectors, Antigravity):** their callback address must
   be in `WCAPI_SSO_REDIRECT_ALLOWLIST`. The default lists Claude's two addresses, ChatGPT's
   fixed one and Antigravity's two. ChatGPT may show a different address for your connector; add
-  that exact address. Clients on the user's own machine (Claude Code, Codex, `wcapi-login`) need
-  no entry.
+  that exact address. Clients on the user's own machine (Claude Code, Codex, `wcapi-login`) and
+  wcapi's own docs page need no entry.
 
 ### What sign-in does and does not protect
 
@@ -310,8 +310,8 @@ key shorter than 32 characters, or an unreadable `authorized-users.json`.
   an address in the allowlist.
 - A hosted client shows a wcapi page first that names the site receiving the sign-in, because
   anyone can send a user a sign-in link and EVE's page names only wcapi. The sign-in completes
-  only in the browser that approved on that page. Clients on the user's own machine go
-  straight to EVE.
+  only in the browser that approved on that page. Clients on the user's own machine and wcapi's
+  own docs page go straight to EVE.
 - Renewing a sign-in does not cancel the token it replaces. A copied refresh token works until
   it expires (30 days) or the signing key changes, as long as the character stays in a listed
   alliance.

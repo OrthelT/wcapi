@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.routing import Route
 
 from wcapi.api.access_log import SkipHealthCheckAccessLog, install_filter
+from wcapi.api.docs import DOCS_PATH, add_eve_sign_in_docs
 from wcapi.api.routers import doctrines, freshness, market
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import make_engine, make_sessionmaker
@@ -85,6 +86,8 @@ def create_app(
             "market database."
         ),
         lifespan=lifespan,
+        # With sign-in on, `add_eve_sign_in_docs` below serves the docs page instead.
+        docs_url=DOCS_PATH if sso is None else None,
     )
     # Bearer tokens travel in a header, not cookies, so credentials stay off.
     # "Authorization" must be listed explicitly: browsers don't match it against "*".
@@ -110,7 +113,9 @@ def create_app(
     app.state.api_tokens = settings.api_tokens
     app.state.sso = sso
     if sso is not None:
+        assert settings.public_url is not None  # sso_enabled requires it
         app.router.routes.extend(sso.routes)
+        add_eve_sign_in_docs(app, settings.public_url)
     app.include_router(freshness.router, prefix="/api")
     app.include_router(market.router, prefix="/api")
     app.include_router(doctrines.router, prefix="/api")

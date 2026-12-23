@@ -93,6 +93,14 @@ wcapi is an OAuth authorization server that signs users in through EVE. It is on
   register a client, so loosening it lets a third-party site collect sign-ins. A client that
   is not on loopback goes through `/consent`, which names the receiving site, before EVE;
   `/callback` then requires the approval cookie that the POST to `/consent` sets.
+- `/docs` signs in as a built-in client (`DOCS_CLIENT_ID`), which can receive a sign-in only at
+  `/docs/oauth2-redirect` on wcapi itself and skips `/consent`. With sign-in on, `api/docs.py`
+  serves `api/docs.html` and declares EVE sign-in in the served OpenAPI spec in place of the
+  bearer token; with it off, FastAPI's page with the token box is served. The committed
+  `openapi.json` is always the spec with sign-in off.
+- `api/docs.html` replaces Swagger UI's sign-in dialog by subclassing its components, so the
+  Swagger UI version is fixed there. No test runs that script: try a sign-in in a browser after
+  changing the page or the version.
 - Sign-in lines in the API log (`wcapi.sso`, level INFO) appear only because `FastMCP()`
   configures root logging at INFO.
 - `login.py` (`wcapi-login`) uses only the standard library and imports nothing from wcapi: the

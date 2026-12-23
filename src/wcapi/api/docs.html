@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wcapi - API docs</title>
+<link rel="shortcut icon" href="https://fastapi.tiangolo.com/img/favicon.png">
+<!-- The version is fixed because the script below replaces parts of Swagger UI. To change it,
+     replace both integrity values and try the sign-in in a browser. -->
+<link rel="stylesheet" crossorigin="anonymous"
+  href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css"
+  integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc">
+<style>
+  .eve-login { padding: 0; border: 0; background: none; cursor: pointer; }
+  .eve-login img { display: block; }
+</style>
+</head>
+<body>
+<div id="swagger-ui"></div>
+<script crossorigin="anonymous"
+  src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js"
+  integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+"></script>
+<script>
+// Replaces what Swagger UI's sign-in dialog shows. The subclasses keep its behavior: opening
+// EVE in a new window, exchanging the authorization code, closing on Escape.
+const EveSignInDialog = () => ({
+  wrapComponents: {
+    authorizationPopup: (Original, { React: { createElement: h } }) =>
+      class extends Original {
+        render() {
+          const { authSelectors, getComponent } = this.props;
+          const shown = authSelectors.shownDefinitions();
+          if (!shown) return null; // closing: drawn once more before it is removed
+          const SignIn = getComponent("oauth2", true);
+          const CloseIcon = getComponent("CloseIcon");
+          const [name, schema] = shown.first().entrySeq().first();
+          return h("div", { className: "dialog-ux" },
+            h("div", { className: "backdrop-ux", onClick: this.close }),
+            h("div", { className: "modal-ux", role: "dialog", "aria-labelledby": "sign-in-title" },
+              h("div", { className: "modal-dialog-ux" },
+                h("div", { className: "modal-ux-inner" },
+                  h("div", { className: "modal-ux-header" },
+                    h("h3", { id: "sign-in-title" }, "Eve Single Sign-In (SSO)"),
+                    h("button", { type: "button", className: "close-modal", "aria-label": "Close",
+                      onClick: this.close }, h(CloseIcon))),
+                  h("div", { className: "modal-ux-content" },
+                    h("div", { className: "auth-container" },
+                      h(SignIn, { name, schema, authorized: authSelectors.authorized() })))))));
+        }
+      },
+    oauth2: (Original, { React: { createElement: h } }) =>
+      class extends Original {
+        // Close the dialog when the sign-in completes. After a failed one it stays open.
+        componentDidUpdate(previous) {
+          const { name, authorized, authActions } = this.props;
+          if (authorized.get(name) && !previous.authorized.get(name)) {
+            authActions.showDefinitions(false);
+          }
+        }
+        render() {
+          const { name, authSelectors, errSelectors } = this.props;
+          const signedIn = Boolean(authSelectors.authorized().get(name));
+          const errors = errSelectors.allErrors().filter((e) => e.get("authId") === name);
+          return h("div", null,
+            h("p", null, signedIn ? "You are signed in." : "Authorize with your Eve Account"),
+            errors.valueSeq().toArray().map((e, i) =>
+              h("div", { key: i, className: "errors", role: "alert" }, e.get("message"))),
+            h("div", { className: "auth-btn-wrapper" },
+              signedIn
+                ? h("button", { type: "button", className: "btn modal-btn auth authorize",
+                    onClick: this.logout }, "Log out")
+                : h("button", { type: "button", className: "eve-login", onClick: this.authorize },
+                    h("img", { src: "/docs/eve-login.png", alt: "Log in with EVE Online",
+                      width: 195, height: 30 }))));
+        }
+      },
+  },
+});
+
+const ui = SwaggerUIBundle({
+  url: "/openapi.json",
+  dom_id: "#swagger-ui",
+  layout: "BaseLayout",
+  deepLinking: true,
+  oauth2RedirectUrl: window.location.origin + "/docs/oauth2-redirect",
+  presets: [SwaggerUIBundle.presets.apis, SwaggerUIBundle.SwaggerUIStandalonePreset],
+  plugins: [EveSignInDialog],
+});
+ui.initOAuth({ clientId: "wcapi-docs", usePkceWithAuthorizationCodeGrant: true });
+</script>
+</body>
+</html>

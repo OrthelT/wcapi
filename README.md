@@ -62,7 +62,10 @@ headers = {"Authorization": f"Bearer {access_token()}"}
 A sign-in lasts 30 days from its last use. `python3 wcapi_login.py logout` deletes it. For a
 server other than the hosted one, pass `--api-url` or set `WCAPI_URL`.
 
-Explore the routes in the [interactive docs](https://api.wintercomarkets.space/docs).
+Explore the routes in the [interactive docs](https://api.wintercomarkets.space/docs). To call
+them from that page, click Authorize, then the EVE login button, and sign in in the window that
+opens. This sign-in lasts an hour or until you reload the page; after an hour, log out in the
+same place and sign in again. The page does not take maintainer-issued tokens; use those with `curl` or in a script.
 
 ### Tokens without an EVE character
 
@@ -234,7 +237,9 @@ To try EVE sign-in locally, register an application at
 [developers.eveonline.com](https://developers.eveonline.com/) with the callback
 `http://localhost:8000/callback` and the `publicData` scope. Set the four sign-in variables
 below in `.env`, with `WCAPI_PUBLIC_URL=http://localhost:8000`, and restart the API. Then run
-`uv run wcapi-login --api-url http://localhost:8000`.
+`uv run wcapi-login --api-url http://localhost:8000`, or sign in on
+[the docs page](http://localhost:8000/docs). Open it at `localhost`, not `127.0.0.1`: its
+address must match `WCAPI_PUBLIC_URL`.
 
 ### Settings
 

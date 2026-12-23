@@ -43,6 +43,9 @@ STATE_TTL = 10 * 60
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 CLIENT_AUTH_METHODS = frozenset({"none", "client_secret_post", "client_secret_basic"})
+# wcapi's own docs page (`api/docs.html`). It is built in instead of registered, so its client
+# ID can be written into the page and is the same on every worker.
+DOCS_CLIENT_ID = "wcapi-docs"
 
 
 class SsoCode(AuthorizationCode):
@@ -103,6 +106,7 @@ class SsoProvider:
         redirect_allowlist: list[str],
         features: frozenset[str],
         consent_url: str,
+        docs_redirect_url: str,
         esi_grace: float,
         clock: Callable[[], float] = time.time,
     ) -> None:
@@ -110,6 +114,8 @@ class SsoProvider:
         self._eve = eve
         self._alliances = alliances
         self._consent_url = consent_url
+        # As AnyUrl writes it, because it is compared with redirect addresses from requests.
+        self._docs_redirect_url = str(AnyUrl(docs_redirect_url))
         self._allowlist = frozenset(filter(None, map(_normalize, redirect_allowlist)))
         self._features = features
         # Seconds an ESI alliance confirmation stays usable while ESI is down
@@ -133,6 +139,12 @@ class SsoProvider:
         if normalized is None or urlsplit(normalized).fragment:
             return False
         return _is_loopback(normalized) or normalized in self._allowlist
+
+    def _needs_consent(self, uri: str) -> bool:
+        """Whether a sign-in sent to `uri` goes through `/consent`: only when another site
+        receives it. The docs page's address is on wcapi itself, and the authorization code
+        stays in the browser that signed in: no other site can read it there."""
+        return not _is_loopback(uri) and uri != self._docs_redirect_url
 
     def user_for_token(self, token: str) -> ApiUser | None:
         """The user an access token stands for, or None. Local check: no call to EVE."""
@@ -183,6 +195,13 @@ class SsoProvider:
         return None if method == "none" else self._signer.derive("client-secret", client_id)
 
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
+        if client_id == DOCS_CLIENT_ID:
+            return OAuthClientInformationFull(
+                client_id=DOCS_CLIENT_ID,
+                redirect_uris=[AnyUrl(self._docs_redirect_url)],
+                token_endpoint_auth_method="none",
+                client_name="wcapi docs",
+            )
         claims = self._verify("client", client_id)
         if claims is None:
             return None
@@ -210,7 +229,8 @@ class SsoProvider:
 
         A hosted client goes through `/consent` first. Anyone can register a client and send
         someone a link to `/authorize`, and EVE's page names only wcapi, so the user must be
-        told which site receives the sign-in. A client on the user's own machine skips this."""
+        told which site receives the sign-in. A client on the user's own machine and wcapi's
+        own docs page skip this."""
         state = self._sign(
             "state",
             {
@@ -228,9 +248,9 @@ class SsoProvider:
             },
             ttl=STATE_TTL,
         )
-        if _is_loopback(str(params.redirect_uri)):
-            return self._eve.authorize_url(state)
-        return f"{self._consent_url}?{urlencode({'request': state})}"
+        if self._needs_consent(str(params.redirect_uri)):
+            return f"{self._consent_url}?{urlencode({'request': state})}"
+        return self._eve.authorize_url(state)
 
     def consent(self, request: str) -> tuple[str, str] | None:
         """For the `/consent` page: the site that will receive the sign-in and the name the
@@ -264,7 +284,7 @@ class SsoProvider:
         # A hosted sign-in completes only in the browser that approved it on `/consent`.
         # Without this, someone could start one for their own account at the hosted site and
         # send the EVE link to an alliance member, who would see only EVE's page.
-        if not _is_loopback(request["ru"]) and not hmac.compare_digest(
+        if self._needs_consent(request["ru"]) and not hmac.compare_digest(
             (approval or "").encode(), self._approval(request["n"]).encode()
         ):
             raise SignInFailed(
