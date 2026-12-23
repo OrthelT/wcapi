@@ -29,9 +29,11 @@ const EveSignInDialog = () => ({
       class extends Original {
         render() {
           const { authSelectors, getComponent } = this.props;
+          const shown = authSelectors.shownDefinitions();
+          if (!shown) return null; // closing: drawn once more before it is removed
           const SignIn = getComponent("oauth2", true);
           const CloseIcon = getComponent("CloseIcon");
-          const [name, schema] = authSelectors.shownDefinitions().first().entrySeq().first();
+          const [name, schema] = shown.first().entrySeq().first();
           return h("div", { className: "dialog-ux" },
             h("div", { className: "backdrop-ux", onClick: this.close }),
             h("div", { className: "modal-ux", role: "dialog", "aria-labelledby": "sign-in-title" },
@@ -48,6 +50,13 @@ const EveSignInDialog = () => ({
       },
     oauth2: (Original, { React: { createElement: h } }) =>
       class extends Original {
+        // Close the dialog when the sign-in completes. After a failed one it stays open.
+        componentDidUpdate(previous) {
+          const { name, authorized, authActions } = this.props;
+          if (authorized.get(name) && !previous.authorized.get(name)) {
+            authActions.showDefinitions(false);
+          }
+        }
         render() {
           const { name, authSelectors, errSelectors } = this.props;
           const signedIn = Boolean(authSelectors.authorized().get(name));
