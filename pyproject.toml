@@ -1,6 +1,6 @@
 [project]
 name = "wcapi"
-version = "0.2.0a1"
+version = "0.3.0b1"
 description = "Winter Coalition market and doctrine data served through our own OpenAPI REST API"
 readme = "README.md"
 requires-python = ">=3.12"
