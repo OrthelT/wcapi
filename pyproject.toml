@@ -14,6 +14,8 @@ dependencies = [
     "pydantic-settings>=2.6",
     # [crypto] verifies the RS256 signature on EVE's access tokens.
     "pyjwt[crypto]>=2.10",
+    # Reads the TURSO_* settings of the markets in settings.toml from .env.
+    "python-dotenv>=1.0",
     "pyturso>=0.6.0",
     "requests>=2.34.2",
     "sqlalchemy[asyncio]==2.0.45",

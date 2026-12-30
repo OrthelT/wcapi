@@ -1,10 +1,15 @@
+import os
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Any, Self
 from urllib.parse import urlsplit
 
+from dotenv import dotenv_values
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from wcapi.markets import Market
 
 SHA256_HEX = re.compile(r"[0-9a-f]{64}")
 
@@ -36,12 +41,18 @@ class Settings(BaseSettings):
         env_prefix="WCAPI_", env_file=".env", extra="ignore", hide_input_in_errors=True
     )
 
-    # Local replica of wcmktnewkeep.db: the sync process writes it, the API reads it.
+    # The markets served (wcapi/markets.py). A relative path is resolved from the working
+    # directory, which in production is the repository checkout.
+    markets_file: str = "settings.toml"
+
+    # Local replica of the primary market (wcmktnewkeep.db): the sync process writes it, the API
+    # reads it. The replicas of the other markets are kept in the same directory.
     replica_path: str = "wcmktnewkeep.db"
-    # Database the API reads. Empty means the replica at replica_path.
+    # Database the API reads for the primary market. Empty means the replica at replica_path.
     database_url: str = ""
 
-    # Turso Cloud source for the replica. The sync process refuses to start without both.
+    # Turso Cloud source for the primary market's replica. The sync process refuses to start
+    # without both. `market_turso_source` reads the other markets' sources.
     turso_url: str | None = None
     turso_auth_token: SecretStr | None = None
     # Minutes to wait after a pull *finishes* before the next pull.
@@ -87,6 +98,20 @@ class Settings(BaseSettings):
     @classmethod
     def _public_url_without_trailing_slash(cls, url: str | None) -> str | None:
         return None if url is None else url.strip().rstrip("/")
+
+    def market_replica_path(self, market: Market) -> Path:
+        """Where the replica of a market other than the primary one is kept."""
+        return Path(self.replica_path).with_name(market.database_file)
+
+    def market_turso_source(self, market: Market) -> tuple[str, SecretStr]:
+        """Turso Cloud URL and auth token of a market other than the primary one; "" if not set.
+        The variable names depend on settings.toml, so they cannot be fields of this class."""
+        env_file = self.model_config.get("env_file")
+        values = dotenv_values(env_file) if isinstance(env_file, str) else {}
+        values = {**values, **os.environ}
+        url = (values.get(market.turso_url_env) or "").strip()
+        token = (values.get(market.turso_token_env) or "").strip()
+        return url, SecretStr(token)
 
     def check_sso(self) -> None:
         """Raise ValueError if the EVE SSO settings cannot work. The API calls this at startup.

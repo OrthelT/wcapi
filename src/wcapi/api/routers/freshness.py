@@ -12,7 +12,7 @@ router = APIRouter(tags=["freshness"])
 
 
 @router.get("/freshness", response_model=schemas.Freshness, responses=NOT_MODIFIED)
-async def freshness(request: Request, response: Response, session: Session, _user: CurrentUser):
+async def freshness(request: Request, response: Response, _user: CurrentUser, session: Session):
     """When each table the API serves was last refreshed upstream."""
     rows = await session.scalars(
         select(replica.UpdateLog)

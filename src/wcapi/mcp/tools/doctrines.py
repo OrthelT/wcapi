@@ -10,8 +10,10 @@ from wcapi.api import schemas
 from wcapi.api.freshness import updated_at
 from wcapi.api.routers import doctrines as doctrine_queries
 from wcapi.db import replica
+from wcapi.markets import PRIMARY
 from wcapi.mcp.auth import open_session
 from wcapi.mcp.tools._common import (
+    MarketKey,
     clamp,
     gated_tool,
     iso,
@@ -50,13 +52,15 @@ def register(mcp: FastMCP) -> None:
     tool = gated_tool(mcp, "DOCTRINES")
 
     @tool
-    async def list_doctrines(only_below_target: bool = False) -> dict[str, Any]:
+    async def list_doctrines(
+        only_below_target: bool = False, market: MarketKey = PRIMARY
+    ) -> dict[str, Any]:
         """List Winter Coalition doctrines with each fit's market stock and readiness.
 
         Set `only_below_target=True` to include only fits with a known target where
         `fits_on_mkt < target`.
         """
-        async with open_session() as session:
+        async with open_session(market) as session:
             members = await doctrine_queries._memberships(session)
             grouped = doctrine_queries._by_doctrine(members)
             facts = await doctrine_queries._fit_facts(session, {m.fit_id for m in members})
@@ -100,6 +104,7 @@ def register(mcp: FastMCP) -> None:
     async def get_doctrine(
         doctrine_id: int | None = None,
         name: str | None = None,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Get one doctrine with each fit's readiness and item-level market stock.
 
@@ -108,7 +113,7 @@ def register(mcp: FastMCP) -> None:
         if doctrine_id is None and not name:
             raise ValueError("Provide either doctrine_id or name")
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             if doctrine_id is None:
                 assert name is not None
                 grouped = doctrine_queries._by_doctrine(
@@ -146,12 +151,13 @@ def register(mcp: FastMCP) -> None:
     async def get_fit(
         fit_id: int | None = None,
         fit_name: str | None = None,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Get one fit with its readiness, item stock, and the doctrines that use it.
 
         Pass either `fit_id` or `fit_name` (case-insensitive exact or substring match).
         """
-        async with open_session() as session:
+        async with open_session(market) as session:
             resolved_fit_id = await _resolve_fit_id(session, fit_id, fit_name)
             members = await doctrine_queries._memberships(session, fit_id=resolved_fit_id)
             if not members:
@@ -181,6 +187,7 @@ def register(mcp: FastMCP) -> None:
         max_readiness_pct: int = 80,
         doctrine_id: int | None = None,
         limit: int = 25,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Find doctrine fits currently below target and their bottleneck items.
 
@@ -191,7 +198,7 @@ def register(mcp: FastMCP) -> None:
         clamped_pct = clamp(max_readiness_pct, 0, 100)
         clamped_limit = clamp(limit, 1, 100)
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             members = await doctrine_queries._memberships(session, doctrine_id=doctrine_id)
             if not members:
                 return {
@@ -269,6 +276,7 @@ def register(mcp: FastMCP) -> None:
         doctrine_id: int | None = None,
         market_flag: str | None = None,
         limit: int = 25,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Aggregate bottleneck item demand across all understocked doctrine fits.
 
@@ -282,7 +290,7 @@ def register(mcp: FastMCP) -> None:
         clamped_pct = clamp(max_readiness_pct, 0, 100)
         clamped_limit = clamp(limit, 1, 100)
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             members = await doctrine_queries._memberships(session, doctrine_id=doctrine_id)
             if market_flag is not None:
                 wanted = market_flag.strip().lower()
@@ -378,6 +386,7 @@ def register(mcp: FastMCP) -> None:
     async def get_item_doctrine_usage(
         type_id: int | None = None,
         type_name: str | None = None,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Reverse lookup: find every doctrine and fit that uses a given item.
 
@@ -388,7 +397,7 @@ def register(mcp: FastMCP) -> None:
             raise ValueError("Provide either type_id or type_name")
 
         di = replica.DoctrineItem
-        async with open_session() as session:
+        async with open_session(market) as session:
             if type_id is not None:
                 q = select(di).where(di.type_id == type_id).order_by(di.fit_id, di.id)
             else:
@@ -474,13 +483,14 @@ def register(mcp: FastMCP) -> None:
     async def get_fit_cost(
         fit_id: int | None = None,
         fit_name: str | None = None,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Calculate the total ISK cost of one doctrine fit (hull + fittings), local vs. Jita.
 
         Pass either `fit_id` or `fit_name` (case-insensitive exact or substring match).
         `jita_sell_markup_pct` compares only items priced both locally and in Jita.
         """
-        async with open_session() as session:
+        async with open_session(market) as session:
             resolved_fit_id = await _resolve_fit_id(session, fit_id, fit_name)
             members = await doctrine_queries._memberships(session, fit_id=resolved_fit_id)
             if not members:

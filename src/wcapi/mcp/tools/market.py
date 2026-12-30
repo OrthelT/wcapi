@@ -11,8 +11,17 @@ from wcapi.api import schemas
 from wcapi.api.caching import utc, utc_or_none
 from wcapi.api.freshness import updated_at
 from wcapi.db import replica
+from wcapi.markets import PRIMARY
 from wcapi.mcp.auth import open_session
-from wcapi.mcp.tools._common import clamp, contains_ci, gated_tool, iso, jita_prices, markup_pct
+from wcapi.mcp.tools._common import (
+    MarketKey,
+    clamp,
+    contains_ci,
+    gated_tool,
+    iso,
+    jita_prices,
+    markup_pct,
+)
 
 SortField = Literal[
     "type_name",
@@ -76,6 +85,7 @@ def register(mcp: FastMCP) -> None:
         sort_by: SortField = "type_name",
         descending: bool = False,
         limit: int = 25,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Search Winter Coalition market stats by item name, category, or group.
 
@@ -100,7 +110,7 @@ def register(mcp: FastMCP) -> None:
         sort_col = _SORT_COLUMNS[sort_by]
         order_expr = desc(sort_col) if descending else asc(sort_col)
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             total = await session.scalar(select(func.count()).select_from(ms).where(*filters)) or 0
             rows = list(
                 await session.scalars(
@@ -118,6 +128,7 @@ def register(mcp: FastMCP) -> None:
     async def get_market_item(
         type_id: int | None = None,
         type_name: str | None = None,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Get detailed Winter Coalition market stats and Jita comparison for one item.
 
@@ -126,7 +137,7 @@ def register(mcp: FastMCP) -> None:
         if type_id is None and not type_name:
             raise ValueError("Provide either type_id or type_name")
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             row: replica.MarketStat | None
             if type_id is not None:
                 row = await session.get(replica.MarketStat, type_id)
@@ -163,6 +174,7 @@ def register(mcp: FastMCP) -> None:
         type_id: int,
         side: Literal["sell", "buy"] | None = None,
         limit: int = 20,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Get top open sell and/or buy orders for an item, sorted best-price first.
 
@@ -171,7 +183,7 @@ def register(mcp: FastMCP) -> None:
         clamped = clamp(limit, 1, 100)
         orders = replica.MarketOrder
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             q = select(orders).where(orders.type_id == type_id)
             if side is not None:
                 q = q.where(orders.is_buy_order == (side == "buy"))
@@ -192,7 +204,9 @@ def register(mcp: FastMCP) -> None:
             }
 
     @tool
-    async def get_market_history(type_id: int, days: int = 30) -> dict[str, Any]:
+    async def get_market_history(
+        type_id: int, days: int = 30, market: MarketKey = PRIMARY
+    ) -> dict[str, Any]:
         """Get daily price and volume history for an item plus summary statistics.
 
         `days` is clamped to 1..730 and ends at the latest day loaded upstream. Days with no
@@ -201,7 +215,7 @@ def register(mcp: FastMCP) -> None:
         clamped_days = clamp(days, 1, 730)
         history = replica.MarketHistory
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             latest = await session.scalar(select(func.max(history.date)))
             rows: list[replica.MarketHistory] = []
             if latest is not None:
@@ -249,6 +263,7 @@ def register(mcp: FastMCP) -> None:
         category_id: int | None = None,
         group_id: int | None = None,
         limit: int = 50,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """List items on the Winter Coalition market watchlist (`limit` clamped to 1..200)."""
         clamped = clamp(limit, 1, 200)
@@ -262,7 +277,7 @@ def register(mcp: FastMCP) -> None:
         if group_id is not None:
             filters.append(wl.group_id == group_id)
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             total = await session.scalar(select(func.count()).select_from(wl).where(*filters)) or 0
             rows = list(
                 await session.scalars(
@@ -286,6 +301,7 @@ def register(mcp: FastMCP) -> None:
         group_name: str | None = None,
         only_watchlist: bool = False,
         limit: int = 25,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Find actively traded items running low on local market supply.
 
@@ -306,7 +322,7 @@ def register(mcp: FastMCP) -> None:
         if only_watchlist:
             filters.append(ms.type_id.in_(select(replica.WatchlistItem.type_id)))
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             total = await session.scalar(select(func.count()).select_from(ms).where(*filters)) or 0
             rows = list(
                 await session.scalars(
@@ -344,6 +360,7 @@ def register(mcp: FastMCP) -> None:
         direction: MoverDirection = "both",
         min_recent_volume: int = 1,
         limit: int = 25,
+        market: MarketKey = PRIMARY,
     ) -> dict[str, Any]:
         """Detect unusual price changes or volume surges from daily market history.
 
@@ -358,7 +375,7 @@ def register(mcp: FastMCP) -> None:
         clamped = clamp(limit, 1, 100)
         mh = replica.MarketHistory
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             latest, earliest = (
                 await session.execute(select(func.max(mh.date), func.min(mh.date)))
             ).one()
@@ -471,7 +488,9 @@ def register(mcp: FastMCP) -> None:
             }
 
     @tool
-    async def price_items(items: list[PriceItemRequest]) -> dict[str, Any]:
+    async def price_items(
+        items: list[PriceItemRequest], market: MarketKey = PRIMARY
+    ) -> dict[str, Any]:
         """Batch-price a list of items (by `type_id` or `type_name` and `quantity`).
 
         Compares local Winter Coalition market prices against Jita sell/buy prices and flags any
@@ -488,7 +507,7 @@ def register(mcp: FastMCP) -> None:
             i.type_name.strip().lower() for i in items if i.type_id is None and i.type_name
         }
 
-        async with open_session() as session:
+        async with open_session(market) as session:
             stats_by_id: dict[int, replica.MarketStat] = {}
             stats_by_name: dict[str, replica.MarketStat] = {}
 
