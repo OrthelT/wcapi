@@ -1,4 +1,5 @@
-"""Sync entry point: `uv run wcapi-sync`. Pulls Turso Cloud changes into the local replica.
+"""Sync entry point: `uv run wcapi-sync`. Pulls Turso Cloud changes into each market's local
+replica.
 
 Separate process from the API. Plain synchronous code: pyturso's sync connection is blocking and
 this process does nothing else.
@@ -7,12 +8,14 @@ this process does nothing else.
 import logging
 import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import turso.sync
 
 from wcapi.config import Settings, get_settings
 from wcapi.db.session import TURSO_FEATURES
+from wcapi.markets import PRIMARY, load_markets
 
 log = logging.getLogger("wcapi.sync")
 
@@ -33,60 +36,103 @@ def connect_replica(path: str, remote_url: str, auth_token: str) -> SyncConnecti
     )
 
 
+@dataclass
+class Source:
+    """One market's Turso Cloud database and the replica it is pulled into."""
+
+    market: str
+    replica_path: str
+    url: str
+    token: str = field(repr=False)
+    conn: SyncConnection | None = None
+
+
+def market_sources(settings: Settings) -> list[Source]:
+    """The primary market first. It must be configured; any other market without Turso Cloud
+    settings is left out, so a server without them keeps serving the primary market."""
+    if not settings.turso_url:
+        raise SystemExit("WCAPI_TURSO_URL is not set")
+    token = settings.turso_auth_token.get_secret_value() if settings.turso_auth_token else ""
+    if not token:
+        raise SystemExit("WCAPI_TURSO_AUTH_TOKEN is not set")
+    sources = [Source(PRIMARY, settings.replica_path, settings.turso_url, token)]
+    for key, market in load_markets(settings.markets_file).items():
+        if key == PRIMARY:
+            continue
+        url, secret = settings.market_turso_source(market)
+        token = secret.get_secret_value()
+        if url and token:
+            path = str(settings.market_replica_path(market))
+            sources.append(Source(key, path, url, token))
+        else:
+            log.warning(
+                "not syncing market=%s: set %s and %s",
+                key,
+                market.turso_url_env,
+                market.turso_token_env,
+            )
+    return sources
+
+
 def sync_forever(
     settings: Settings,
     connect: Connect = connect_replica,
     sleep: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Pull and checkpoint, then wait `sync_interval_minutes`. Never returns.
+    """Pull and checkpoint each market in turn, then wait `sync_interval_minutes`. Never returns.
 
     pyturso's sync engine does not checkpoint the WAL by itself, so without the checkpoint the
     -wal file grows with every pull. A checkpoint after an unchanged pull is cheap, and it shrinks a
     WAL left large by an earlier run.
 
     Errors are logged and retried on the next iteration with a fresh connection, so a network
-    outage or a Turso Cloud restart does not stop the process.
+    outage or a Turso Cloud restart does not stop the process, and one market's errors do not
+    affect the others.
     """
-    if not settings.turso_url:
-        raise SystemExit("WCAPI_TURSO_URL is not set")
-    token = settings.turso_auth_token.get_secret_value() if settings.turso_auth_token else ""
-    if not token:
-        raise SystemExit("WCAPI_TURSO_AUTH_TOKEN is not set")
+    sources = market_sources(settings)
     delay = settings.sync_interval_minutes * 60
-    conn: SyncConnection | None = None
     while True:
-        if conn is None:
-            try:
-                # The first connect to an empty path bootstraps the full database.
-                conn = connect(settings.replica_path, settings.turso_url, token)
-            except Exception:
-                log.exception("connect failed")
-        if conn is not None:
-            started = time.monotonic()
-            try:
-                changed = conn.pull()
-                log.info("pull ok changed=%s in %.1fs", changed, time.monotonic() - started)
-            except Exception:
-                log.exception("pull failed; reconnecting next iteration")
-                try:
-                    conn.close()
-                except Exception:
-                    log.exception("close after failed pull also failed")
-                conn = None
-            else:
-                _checkpoint(conn)
+        for source in sources:
+            _pull(source, connect)
         sleep(delay)
 
 
-def _checkpoint(conn: SyncConnection) -> None:
+def _pull(source: Source, connect: Connect) -> None:
+    market = source.market
+    if source.conn is None:
+        try:
+            # The first connect to an empty path bootstraps the full database.
+            source.conn = connect(source.replica_path, source.url, source.token)
+        except Exception:
+            log.exception("connect failed market=%s", market)
+            return
+    started = time.monotonic()
+    try:
+        changed = source.conn.pull()
+        # The admin tool looks for the primary market's line (PULL_OK in admin/health.py).
+        log.info(
+            "pull ok market=%s changed=%s in %.1fs", market, changed, time.monotonic() - started
+        )
+    except Exception:
+        log.exception("pull failed market=%s; reconnecting next iteration", market)
+        try:
+            source.conn.close()
+        except Exception:
+            log.exception("close after failed pull also failed market=%s", market)
+        source.conn = None
+    else:
+        _checkpoint(market, source.conn)
+
+
+def _checkpoint(market: str, conn: SyncConnection) -> None:
     # A failed checkpoint (for example while API readers hold the WAL) leaves the replica correct,
     # so keep the connection and try again after the next pull.
     started = time.monotonic()
     try:
         conn.checkpoint()
-        log.info("checkpoint ok in %.1fs", time.monotonic() - started)
+        log.info("checkpoint ok market=%s in %.1fs", market, time.monotonic() - started)
     except Exception:
-        log.exception("checkpoint failed; retrying after the next pull")
+        log.exception("checkpoint failed market=%s; retrying after the next pull", market)
 
 
 def run() -> None:

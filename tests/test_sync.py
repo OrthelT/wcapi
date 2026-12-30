@@ -3,6 +3,7 @@ import logging
 import pytest
 from pydantic import SecretStr
 
+from wcapi.admin.health import PULL_OK
 from wcapi.config import Settings
 from wcapi.sync import main as sync_main
 
@@ -155,3 +156,75 @@ def test_requires_turso_settings(missing, value):
     settings = make_settings(**{missing: value})
     with pytest.raises(SystemExit, match=f"WCAPI_{missing.upper()}"):
         sync_main.sync_forever(settings, connect=lambda *a: FakeConn([]), sleep=lambda s: None)
+
+
+NORTH_URL = "libsql://north.turso.io"
+
+
+def configure_deployment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TURSO_WCMKTNORTH_URL", NORTH_URL)
+    monkeypatch.setenv("TURSO_WCMKTNORTH_TOKEN", "north-secret")
+
+
+def test_syncs_each_configured_market_into_its_own_replica(monkeypatch, caplog):
+    configure_deployment(monkeypatch)
+    caplog.set_level(logging.INFO, logger="wcapi.sync")
+    primary, deployment = FakeConn([True, False]), FakeConn([True, False])
+
+    connects, sleeps = run_loop(make_settings(), [primary, deployment], max_sleeps=2)
+
+    assert connects == [
+        ("/tmp/replica.db", "libsql://example.turso.io", "secret-token"),
+        ("/tmp/wcmktnorth2.db", NORTH_URL, "north-secret"),
+    ]
+    assert sleeps == [30, 30]  # one wait per round, not per market
+    assert primary.checkpoints == deployment.checkpoints == 2
+    assert "north-secret" not in caplog.text
+
+
+def test_one_markets_errors_do_not_affect_the_other(monkeypatch, caplog):
+    configure_deployment(monkeypatch)
+    caplog.set_level(logging.INFO, logger="wcapi.sync")
+    primary = FakeConn([True, True])
+    broken, repaired = FakeConn([OSError("network down")]), FakeConn([True])
+
+    connects, _ = run_loop(make_settings(), [primary, broken, repaired], max_sleeps=2)
+
+    assert [path for path, _, _ in connects] == [
+        "/tmp/replica.db",
+        "/tmp/wcmktnorth2.db",
+        "/tmp/wcmktnorth2.db",
+    ]
+    assert not primary.closed and primary.checkpoints == 2
+    assert broken.closed and repaired.checkpoints == 1
+    assert "pull failed market=deployment" in caplog.text
+
+
+@pytest.mark.parametrize("missing", ["TURSO_WCMKTNORTH_URL", "TURSO_WCMKTNORTH_TOKEN"])
+def test_market_without_turso_settings_is_skipped(monkeypatch, caplog, missing):
+    configure_deployment(monkeypatch)
+    monkeypatch.setenv(missing, "")
+
+    connects, _ = run_loop(make_settings(), [FakeConn([True])], max_sleeps=1)
+
+    assert [path for path, _, _ in connects] == ["/tmp/replica.db"]
+    assert "not syncing market=deployment" in caplog.text and missing in caplog.text
+
+
+def test_market_turso_settings_can_come_from_the_env_file(monkeypatch, tmp_path):
+    env_file = tmp_path / "dev.env"
+    env_file.write_text(f'TURSO_WCMKTNORTH_URL = "{NORTH_URL}"\nTURSO_WCMKTNORTH_TOKEN = "t"\n')
+    monkeypatch.setitem(Settings.model_config, "env_file", str(env_file))
+
+    [_, deployment] = sync_main.market_sources(make_settings())
+
+    assert (deployment.url, deployment.token) == (NORTH_URL, "t")
+    assert "token='t'" not in repr(deployment)
+
+
+def test_admin_tool_recognizes_only_the_primary_markets_pull(monkeypatch, caplog):
+    configure_deployment(monkeypatch)
+    caplog.set_level(logging.INFO, logger="wcapi.sync")
+    run_loop(make_settings(), [FakeConn([True]), FakeConn([True])], max_sleeps=1)
+    pulls = [r.getMessage() for r in caplog.records if "pull ok" in r.getMessage()]
+    assert len(pulls) == 2 and [PULL_OK in line for line in pulls] == [True, False]

@@ -3,10 +3,11 @@
 import datetime as dt
 import functools
 from collections.abc import Awaitable, Callable, Collection
-from typing import Any, ParamSpec, TypeVar
+from typing import Annotated, Any, ParamSpec, TypeVar
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import Field
 from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -16,6 +17,8 @@ from wcapi.mcp.auth import current_user, require_feature
 
 P = ParamSpec("P")
 R = TypeVar("R")
+
+MarketKey = Annotated[str, Field(description="Market to read: a `market` value from list_markets.")]
 
 READ_ONLY = ToolAnnotations(readOnlyHint=True, idempotentHint=True, openWorldHint=False)
 

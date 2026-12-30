@@ -86,6 +86,7 @@ def test_mcp_initialize_and_list_tools(replica_client: TestClient):
     assert listed.status_code == 200
     names = {t["name"] for t in listed.json()["result"]["tools"]}
     assert names == {
+        "list_markets",
         "get_freshness",
         "search_market_items",
         "get_market_item",

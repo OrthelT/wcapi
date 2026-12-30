@@ -9,16 +9,17 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 
 from fastapi import FastAPI
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from wcapi.api.auth import resolve_user
 from wcapi.config import ApiUser
+from wcapi.db.markets import MarketDatabases
 
 _current_user: ContextVar[ApiUser | None] = ContextVar("wcapi_mcp_user", default=None)
-_current_sessionmaker: ContextVar[async_sessionmaker[AsyncSession] | None] = ContextVar(
-    "wcapi_mcp_sessionmaker", default=None
+_current_databases: ContextVar[MarketDatabases | None] = ContextVar(
+    "wcapi_mcp_databases", default=None
 )
 
 
@@ -38,13 +39,17 @@ def require_feature(feature: str) -> ApiUser:
     return user
 
 
+def current_databases() -> MarketDatabases:
+    databases = _current_databases.get()
+    if databases is None:
+        raise RuntimeError("MCP request has no market databases")
+    return databases
+
+
 @asynccontextmanager
-async def open_session() -> AsyncIterator[AsyncSession]:
-    """Open a read-only SQLAlchemy AsyncSession bound to the current app's replica."""
-    sessionmaker = _current_sessionmaker.get()
-    if sessionmaker is None:
-        raise RuntimeError("MCP request has no database sessionmaker")
-    async with sessionmaker() as session:
+async def open_session(market: str) -> AsyncIterator[AsyncSession]:
+    """Open a read-only SQLAlchemy AsyncSession on `market`'s replica."""
+    async with current_databases().session(market) as session:
         yield session
 
 
@@ -88,9 +93,9 @@ class McpBearerAuthApp:
             return
 
         user_tok = _current_user.set(user)
-        sm_tok = _current_sessionmaker.set(self._app.state.sessionmaker)
+        db_tok = _current_databases.set(self._app.state.databases)
         try:
             await self._inner(scope, receive, send)
         finally:
-            _current_sessionmaker.reset(sm_tok)
+            _current_databases.reset(db_tok)
             _current_user.reset(user_tok)

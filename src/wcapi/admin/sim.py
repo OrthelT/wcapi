@@ -70,7 +70,7 @@ SCENARIOS: dict[str, Scenario] = {
 START = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 SERVICES_UP_FOR = timedelta(hours=3, minutes=12)
 PULL_INTERVAL = 300.0
-PULL_OK = "INFO wcapi.sync: pull ok changed=False in 0.4s"
+PULL_OK = "INFO wcapi.sync: pull ok market=primary changed=False in 0.4s"
 PULL_FAILED = "ERROR wcapi.sync: pull failed; reconnecting next iteration"
 STARTUP_FAILED = "ERROR:    Application startup failed. Exiting."
 
@@ -81,7 +81,7 @@ PENDING_SUBJECTS = ("feat: MCP server at /mcp", "fix: strip whitespace from sync
 
 DESCRIPTIONS = {
     API_UNIT: "wcapi read API (uvicorn)",
-    SYNC_UNIT: "wcapi replica sync (Turso Cloud -> local wcmktnewkeep.db)",
+    SYNC_UNIT: "wcapi replica sync (Turso Cloud -> local replicas)",
     FETCH_UNIT: "Check GitHub for a new wcapi version",
     UPDATE_UNIT: "Install the latest wcapi version",
     ROLLBACK_UNIT: "Put back the previous wcapi version",
@@ -94,7 +94,8 @@ API_ENV_TEXT = """\
 # /etc/wcapi/esi-api.env (simulated). Read by esi-api and wcapi-sync.
 # systemd keeps everything after "=" literally; don't wrap values in quotes.
 
-# Local replica of wcmktnewkeep.db. wcapi-sync writes it; the API reads it.
+# Local replica of wcmktnewkeep.db. wcapi-sync writes it; the API reads it. The replicas of the
+# other markets in settings.toml are kept in the same directory.
 WCAPI_REPLICA_PATH=/opt/esi-api/data/wcmktnewkeep.db
 
 # Bearer tokens: SHA-256 hex digest of each token -> its user. Don't edit by hand; run
@@ -113,6 +114,10 @@ SYNC_ENV_TEXT = """\
 WCAPI_TURSO_URL=
 # A read-only Turso token is enough: the sync process only pulls.
 WCAPI_TURSO_AUTH_TOKEN=
+
+# The same for the deployment market. Without both, only the primary market is served.
+TURSO_WCMKTNORTH_URL=
+TURSO_WCMKTNORTH_TOKEN=
 
 # Minutes between pulls (counted from the end of the previous pull).
 #WCAPI_SYNC_INTERVAL_MINUTES=5

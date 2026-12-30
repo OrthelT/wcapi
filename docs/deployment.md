@@ -13,17 +13,19 @@ Layout:
 | `/opt/esi-api` | `api` | home of the `api` system user |
 | `/opt/esi-api/app` | `api` | git checkout and `.venv` |
 | `/opt/esi-api/python` | `api` | uv-managed Python used by the venv |
-| `/opt/esi-api/data` | `api` | replica `wcmktnewkeep.db` and its sync files (the only writable path for the services) |
+| `/opt/esi-api/data` | `api` | one replica per market (`wcmktnewkeep.db`, `wcmktnorth2.db`) and their sync files (the only writable path for the services) |
 | `/etc/wcapi` | `root:wcapi-admin`, mode 2770 | folder for the two settings files |
 | `/etc/wcapi/esi-api.env` | `root:wcapi-admin`, mode 660 | settings for both services |
-| `/etc/wcapi/wcapi-sync.env` | `root:wcapi-admin`, mode 660 | Turso Cloud URL and Turso auth token, read by `wcapi-sync` only |
+| `/etc/wcapi/wcapi-sync.env` | `root:wcapi-admin`, mode 660 | Turso Cloud URL and Turso auth token of each market, read by `wcapi-sync` only |
 
 Two services run from the same checkout:
 
-- `wcapi-sync` pulls Turso Cloud changes into the replica every 5 minutes. It is the only writer.
-  Its first run downloads the whole database (about 214 MB).
+- `wcapi-sync` pulls each market's Turso Cloud changes into its replica every 5 minutes. It is the
+  only writer. Its first run downloads the databases whole (about 214 MB for the primary market and
+  105 MB for the deployment market).
 - `esi-api` serves `/api` and `/mcp` on `127.0.0.1:8000` with 2 uvicorn workers. Caddy proxies to it. It
-  refuses to start until the replica file exists.
+  refuses to start until the primary market's replica file exists. Requests for another market get
+  503 until its replica is downloaded.
 
 ## First deploy
 
@@ -70,7 +72,7 @@ sudo groupadd -f wcapi-admin
 sudo install -d -o root -g wcapi-admin -m 2770 /etc/wcapi
 sudo install -m 660 -o root -g wcapi-admin /opt/esi-api/app/deploy/esi-api.env.example /etc/wcapi/esi-api.env
 sudo install -m 660 -o root -g wcapi-admin /opt/esi-api/app/deploy/wcapi-sync.env.example /etc/wcapi/wcapi-sync.env
-sudo nano /etc/wcapi/wcapi-sync.env   # set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN
+sudo nano /etc/wcapi/wcapi-sync.env   # set WCAPI_TURSO_* and TURSO_WCMKTNORTH_*
 ```
 
 Type the Turso auth token into the editor rather than passing it on a command line, where it would
@@ -84,7 +86,7 @@ Enable [EVE SSO sign-in](#eve-sso-sign-in) (and issue any service [API tokens](#
 sudo install -m 644 -t /etc/systemd/system /opt/esi-api/app/deploy/*.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now wcapi-sync
-journalctl -u wcapi-sync -f   # wait for "pull ok", then Ctrl-C
+journalctl -u wcapi-sync -f   # wait for "pull ok" for each market, then Ctrl-C
 sudo ls -l /opt/esi-api/data  # wcmktnewkeep.db (about 214 MB) and its sync files
 
 sudo systemctl enable --now esi-api
@@ -128,6 +130,22 @@ Disconnect and reconnect. Configure [EVE SSO sign-in](#eve-sso-sign-in) (or use 
 Test the hosted API using the [getting started instructions](../README.md#getting-started).
 To check caching, repeat an authorized request with the returned `ETag` in the
 `If-None-Match` header. Expect HTTP 304 if the response has not changed.
+
+
+## Adding a market to a running server
+
+A market listed in `settings.toml` is served once `wcapi-sync` has its Turso Cloud settings. After
+the version that lists the market is installed:
+
+```bash
+sudo nano /etc/wcapi/wcapi-sync.env   # add TURSO_WCMKTNORTH_URL and TURSO_WCMKTNORTH_TOKEN
+sudo systemctl restart wcapi-sync
+journalctl -u wcapi-sync -f           # wait for "pull ok market=deployment", then Ctrl-C
+```
+
+Use a read-only Turso auth token, and write the values without quotes or spaces around `=`. The API
+does not need a restart. The admin tool's health checks and "last pull" cover only the primary
+market; look for `market=deployment` on its Logs screen to check the deployment market.
 
 ## Managing the server with wcapi-admin
 

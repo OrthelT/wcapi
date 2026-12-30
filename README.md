@@ -99,11 +99,27 @@ Then run `/mcp` inside Claude Code, choose `wcapi`, and complete sign-in in your
 
 For setup instructions for other agents (Claude.ai, Claude Desktop, ChatGPT, Codex, Antigravity, Cursor, VS Code, and generic HTTP MCP clients) and the full list of MCP tools, see [docs/mcp.md](docs/mcp.md).
 
+## Markets
+wcapi serves more than one market. Add `?market=<market>` to any endpoint below to choose one; without it you get `primary`. MCP tools take the same `market` argument.
+
+| `market` | Market |
+|---|---|
+| `primary` (default) | 4-HWWF - WinterCo Central Station |
+| `deployment` | X47L-Q - Rogue Threshold |
+
+`deployment` is the current deployment staging market, so it can move to another system. `/api/markets` returns each market's current name, region, system and structure ID.
+
+```bash
+curl -H "Authorization: Bearer $(python3 wcapi_login.py token)" \
+  "https://api.wintercomarkets.space/api/market/orders/34?market=deployment"
+```
+
 ## Endpoints
 All endpoints use `GET` and require an `Authorization: Bearer <access token>` header. See the [interactive docs](https://api.wintercomarkets.space/docs) or [openapi.json](openapi.json) for full query parameters and response schemas.
 
 | Path | Feature | Returns |
 |---|---|---|
+| `/api/markets` | any | The markets served, with each one's name and location |
 | `/api/freshness` | any | When upstream last refreshed each table the API serves |
 | `/api/market/stats` | `MARKETS` | Market stats per type. Filters: `category_id`, `group_id`, `type_id` |
 | `/api/market/stats/{type_id}` | `MARKETS` | One type's stats with Jita sell and buy prices |

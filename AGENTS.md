@@ -37,14 +37,25 @@ uv run uvicorn wcapi.api.main:app --reload                    # second terminal,
 ## Architecture
 
 ```
-mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replica <- API + MCP (uvicorn)
+mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replicas <- API + MCP (uvicorn)
 ```
+
+### Markets
+
+- `settings.toml` lists the markets; `markets.py` reads it. Each market has its own Turso Cloud
+  database and replica with the same tables. `docs/developers.md` "Markets" describes the settings.
+- Callers choose one with `market`, default `primary`. REST gets it from the `Session` dependency
+  (`api/deps.py`); an MCP tool declares `market: MarketKey = PRIMARY` and calls
+  `open_session(market)`. `tests/test_markets.py` fails for a tool that is not in its list.
+- Only the primary market is required. A problem with another market must not stop the API, the sync
+  process or the primary market: `MarketDatabases` (`db/markets.py`) answers 503 until the replica's
+  `-info` file exists, because the database file exists at full size during the first download.
 
 ### Sync and replica
 
-- `wcapi-sync` (`sync/main.py`) is the only writer of the replica. It checkpoints the WAL after
+- `wcapi-sync` (`sync/main.py`) is the only writer of the replicas. It checkpoints the WAL after
   each pull because pyturso's sync engine does not.
-- The sync process and each API worker open the same file, so every connection needs Turso's
+- The sync process and each API worker open the same files, so every connection needs Turso's
   experimental `multiprocess_wal` feature (`db/session.py`). Turso ignores misspelled feature
   names without an error.
 - mkts_backend owns the schema. `db/replica.py` maps only the columns the API reads; never run
@@ -62,14 +73,15 @@ names and query logic, but authenticate separately. Both resolve a bearer token 
 
 - REST: router dependencies from `api/auth.py`. Routes return `cached(...) or body` to set the
   `ETag` and answer 304.
-- MCP: `mcp/auth.py` wraps the ASGI app and passes the user and database sessionmaker to tools
+- MCP: `mcp/auth.py` wraps the ASGI app and passes the user and market databases to tools
   through context variables. Register tools with `gated_tool` (`mcp/tools/_common.py`), which
   enforces the feature.
 - MCP tools reuse the routers' query helpers and `api/schemas.py`. Doctrine readiness rules live
   in `api/routers/doctrines.py`; change them there so REST and MCP stay the same.
 
 A new MCP tool also needs an entry in the server `instructions` (`mcp/server.py`), the tool table
-in `docs/mcp.md` and the tool name set in `tests/test_mcp.py`. A new feature name needs `FEATURES`
+in `docs/mcp.md`, the tool name set in `tests/test_mcp.py` and `REPLICA_TOOLS` in
+`tests/test_markets.py`. A new feature name needs `FEATURES`
 and `FEATURE_HELP` in `tokens.py`. A new served table needs `SERVED_TABLES` (`api/freshness.py`)
 and fixture rows.
 
@@ -127,7 +139,8 @@ require typing commands.
 - Pass untrusted text (logs, commit subjects) through `widgets.printable()` and render it with
   `markup=False`.
 - Health checks depend on other code: the API is healthy when `/api/freshness` without a token
-  returns 401, the sync process when it logs `pull ok`.
+  returns 401, the sync process when it logs
+  `pull ok market=primary`.
 - The API health check sends `HEALTH_CHECK_USER_AGENT` (`api/access_log.py`) so the API leaves
   it out of the uvicorn access log. Only requests from loopback are left out.
 

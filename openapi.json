@@ -659,6 +659,45 @@
         "title": "JitaPrice",
         "type": "object"
       },
+      "Market": {
+        "properties": {
+          "market": {
+            "description": "Pass this as `market` to read this market's data.",
+            "title": "Market",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "region_id": {
+            "title": "Region Id",
+            "type": "integer"
+          },
+          "short_name": {
+            "title": "Short Name",
+            "type": "string"
+          },
+          "structure_id": {
+            "title": "Structure Id",
+            "type": "integer"
+          },
+          "system_id": {
+            "title": "System Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "market",
+          "name",
+          "short_name",
+          "region_id",
+          "system_id",
+          "structure_id"
+        ],
+        "title": "Market",
+        "type": "object"
+      },
       "MarketHistory": {
         "properties": {
           "history": {
@@ -693,6 +732,22 @@
           "history"
         ],
         "title": "MarketHistory",
+        "type": "object"
+      },
+      "MarketList": {
+        "properties": {
+          "markets": {
+            "items": {
+              "$ref": "#/components/schemas/Market"
+            },
+            "title": "Markets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "markets"
+        ],
+        "title": "MarketList",
         "type": "object"
       },
       "MarketStat": {
@@ -1114,7 +1169,7 @@
     }
   },
   "info": {
-    "description": "Winter Coalition market and doctrine data, served from a local replica of the market database.",
+    "description": "Winter Coalition market and doctrine data, served from local replicas of the market databases.",
     "title": "wcapi",
     "version": "0.1.0"
   },
@@ -1124,6 +1179,20 @@
       "get": {
         "description": "Every doctrine with the market readiness of each of its fits.",
         "operationId": "list_doctrines_api_doctrines_get",
+        "parameters": [
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1137,6 +1206,19 @@
           },
           "304": {
             "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1162,6 +1244,18 @@
             "schema": {
               "title": "Doctrine Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
             }
           }
         ],
@@ -1191,6 +1285,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1216,6 +1313,18 @@
             "schema": {
               "title": "Fit Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
             }
           }
         ],
@@ -1245,6 +1354,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1262,6 +1374,20 @@
       "get": {
         "description": "When each table the API serves was last refreshed upstream.",
         "operationId": "freshness_api_freshness_get",
+        "parameters": [
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -1275,6 +1401,19 @@
           },
           "304": {
             "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1315,6 +1454,18 @@
               "title": "Days",
               "type": "integer"
             }
+          },
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1340,6 +1491,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1388,6 +1542,18 @@
               "description": "Only this side; default both.",
               "title": "Side"
             }
+          },
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1413,6 +1579,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1487,6 +1656,18 @@
               ],
               "title": "Type Id"
             }
+          },
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1512,6 +1693,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1536,6 +1720,18 @@
             "schema": {
               "title": "Type Id",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
             }
           }
         ],
@@ -1565,6 +1761,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
           }
         },
         "security": [
@@ -1582,12 +1781,69 @@
       "get": {
         "description": "Types the market tracks.",
         "operationId": "get_watchlist_api_market_watchlist_get",
+        "parameters": [
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Watchlist"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Watchlist",
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/api/markets": {
+      "get": {
+        "description": "The markets this API serves. Every other endpoint reads the `primary` market unless\n`market` names another one.",
+        "operationId": "list_markets_api_markets_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketList"
                 }
               }
             },
@@ -1602,9 +1858,9 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Get Watchlist",
+        "summary": "List Markets",
         "tags": [
-          "market"
+          "markets"
         ]
       }
     }

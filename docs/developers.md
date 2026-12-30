@@ -9,12 +9,22 @@ This guide covers local development, testing, configuration, and internals for c
 ## Architecture
 
 ```
-mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replica <- API + MCP (uvicorn)
+mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replicas <- API + MCP (uvicorn)
 ```
 
-- **`wcapi-sync`** (`src/wcapi/sync/main.py`) is the sole writer of the local replica database (`wcmktnewkeep.db`). It pulls changes from Turso Cloud and checkpoints the WAL after each pull.
-- **API and MCP server** (`src/wcapi/api/main.py` and `src/wcapi/mcp/server.py`) run together in one FastAPI app, with the MCP server mounted at `/mcp`. Both `wcapi-sync` and API workers open the replica with Turso's `multiprocess_wal` feature so reads continue during pulls.
+- **`wcapi-sync`** (`src/wcapi/sync/main.py`) is the sole writer of the local replicas, one database file per market. It pulls each market's changes from Turso Cloud in turn and checkpoints the WAL after each pull.
+- **API and MCP server** (`src/wcapi/api/main.py` and `src/wcapi/mcp/server.py`) run together in one FastAPI app, with the MCP server mounted at `/mcp`. Both `wcapi-sync` and API workers open the replicas with Turso's `multiprocess_wal` feature so reads continue during pulls.
 - **EVE SSO sign-in** (`src/wcapi/sso/`) turns wcapi into a stateless OAuth authorization server backed by EVE SSO and ESI alliance checks.
+
+### Markets
+
+[settings.toml](../settings.toml) lists the markets. Each `[markets.<key>]` table is one market with its own Turso Cloud database and replica, and `<key>` is the `market` value callers pass.
+
+- The `primary` market is required. It uses `WCAPI_TURSO_URL`, `WCAPI_TURSO_AUTH_TOKEN` and `WCAPI_REPLICA_PATH`.
+- Every other market uses `TURSO_<DATABASE_ALIAS>_URL` and `TURSO_<DATABASE_ALIAS>_TOKEN`, from its `database_alias` in upper case. Its replica is `database_file`, in the same directory as the primary market's replica.
+- A market without those two settings is not synced. Until its first download ends, requests for it get 503; the other markets are not affected.
+
+To add a market, add its table to `settings.toml` (copy it from mkts_backend), add its two settings to `wcapi-sync.env`, and add it to the tables in `README.md` and `docs/mcp.md`.
 
 ## Setup
 
@@ -62,7 +72,8 @@ To run against live market and doctrine data, get a Turso Cloud URL and a read-o
 
 ```bash
 cp .env.example .env  # on first setup only
-# Set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN in .env
+# Set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN in .env, and the TURSO_WCMKTNORTH_* pair to
+# serve the deployment market too (about 105 MB more)
 uv run wcapi-token --env-file .env add dev MARKETS DOCTRINES
 uv run wcapi-sync
 ```
@@ -132,10 +143,13 @@ Settings are read from environment variables with the `WCAPI_` prefix or from a 
 | Variable | Default | Purpose |
 |---|---|---|
 | `WCAPI_API_TOKENS` | `{}` | JSON map of SHA-256 token digests to user/feature records, managed by `wcapi-token` |
-| `WCAPI_REPLICA_PATH` | `wcmktnewkeep.db` | Local replica database file path |
-| `WCAPI_DATABASE_URL` | Replica at `WCAPI_REPLICA_PATH` | SQLAlchemy URL the API reads; set only to override |
-| `WCAPI_TURSO_URL` | none (required by sync) | Turso Cloud database URL |
-| `WCAPI_TURSO_AUTH_TOKEN` | none (required by sync) | Turso Cloud read-only auth token |
+| `WCAPI_MARKETS_FILE` | `settings.toml` | File listing the markets served ([Markets](#markets)) |
+| `WCAPI_REPLICA_PATH` | `wcmktnewkeep.db` | Replica file of the primary market; the other replicas go in the same directory |
+| `WCAPI_DATABASE_URL` | Replica at `WCAPI_REPLICA_PATH` | SQLAlchemy URL the API reads for the primary market; set only to override |
+| `WCAPI_TURSO_URL` | none (required by sync) | Turso Cloud database URL of the primary market |
+| `WCAPI_TURSO_AUTH_TOKEN` | none (required by sync) | Turso Cloud read-only auth token of the primary market |
+| `TURSO_WCMKTNORTH_URL` | none | Turso Cloud database URL of the deployment market |
+| `TURSO_WCMKTNORTH_TOKEN` | none | Turso Cloud read-only auth token of the deployment market |
 | `WCAPI_SYNC_INTERVAL_MINUTES` | `5` | Minutes to wait after each pull finishes before the next pull |
 | `WCAPI_CORS_ALLOW_ORIGINS` | `["*"]` | JSON list of browser origins allowed to call the API |
 | `WCAPI_EVE_CLIENT_ID` | none | EVE developer application client ID |

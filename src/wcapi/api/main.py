@@ -14,10 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from starlette.routing import Route
 
 from wcapi.api.access_log import SkipHealthCheckAccessLog, install_filter
+from wcapi.api.deps import MARKET_NOT_READY
 from wcapi.api.docs import DOCS_PATH, add_eve_sign_in_docs
-from wcapi.api.routers import doctrines, freshness, market
+from wcapi.api.routers import doctrines, freshness, market, markets
 from wcapi.config import Settings, get_settings
-from wcapi.db.session import make_engine, make_sessionmaker
+from wcapi.db.markets import MarketDatabases
+from wcapi.markets import load_markets
 from wcapi.mcp import create_mcp_app, create_mcp_server
 from wcapi.sso.routes import build_sso
 from wcapi.tokens import FEATURES
@@ -43,7 +45,8 @@ def create_app(
     """`eve_transport` and `clock` exist for tests: a fake EVE and a clock they can move."""
     settings = settings or get_settings()
     settings.check_sso()
-    mcp = create_mcp_server()
+    served_markets = load_markets(settings.markets_file)
+    mcp = create_mcp_server(served_markets)
     # Everyone who signs in with EVE gets every feature; api_tokens can be narrower.
     sso = (
         build_sso(
@@ -59,9 +62,9 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        engine = make_engine(settings.database_url)
-        check_database_exists(engine)
-        app.state.sessionmaker = make_sessionmaker(engine)
+        databases = MarketDatabases(settings, served_markets)
+        check_database_exists(databases.primary_engine)
+        app.state.databases = databases
         if sso is not None:
             log.info(
                 "EVE SSO sign-in is on for %d alliances; callback %s/callback",
@@ -76,14 +79,14 @@ def create_app(
         finally:
             if sso is not None:
                 await sso.eve.aclose()
-            await engine.dispose()
+            await databases.dispose()
 
     app = FastAPI(
         title="wcapi",
         version="0.1.0",
         description=(
-            "Winter Coalition market and doctrine data, served from a local replica of the "
-            "market database."
+            "Winter Coalition market and doctrine data, served from local replicas of the "
+            "market databases."
         ),
         lifespan=lifespan,
         # With sign-in on, `add_eve_sign_in_docs` below serves the docs page instead.
@@ -116,9 +119,9 @@ def create_app(
         assert settings.public_url is not None  # sso_enabled requires it
         app.router.routes.extend(sso.routes)
         add_eve_sign_in_docs(app, settings.public_url)
-    app.include_router(freshness.router, prefix="/api")
-    app.include_router(market.router, prefix="/api")
-    app.include_router(doctrines.router, prefix="/api")
+    app.include_router(markets.router, prefix="/api")
+    for router in (freshness.router, market.router, doctrines.router):
+        app.include_router(router, prefix="/api", responses=MARKET_NOT_READY)
     app.router.routes.append(
         Route("/mcp", endpoint=create_mcp_app(mcp, app), methods=["GET", "POST", "DELETE"])
     )

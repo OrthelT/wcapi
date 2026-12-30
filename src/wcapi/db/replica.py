@@ -1,4 +1,4 @@
-"""Read-only models for the replica of wcmktnewkeep.db.
+"""Read-only models for the replica of one market's database. Every market has the same tables.
 
 mkts_backend owns this schema and writes it to Turso Cloud; wcapi only reads the local replica.
 The models use their own metadata so nothing here runs `create_all` against the replica.
@@ -27,7 +27,7 @@ class UpdateLog(ReplicaBase):
 
 
 class MarketStat(ReplicaBase):
-    """Current market summary for one type in the 4-HWWF market."""
+    """Current market summary for one type."""
 
     __tablename__ = "marketstats"
 

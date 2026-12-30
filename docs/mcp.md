@@ -113,8 +113,11 @@ When the client first connects without an access token, wcapi returns HTTP 401 p
 
 All tools are read-only and share the same underlying queries and readiness calculations as the REST API. EVE SSO sign-in grants access to all features (`MARKETS` and `DOCTRINES`).
 
+Every tool except `list_markets` takes an optional `market` argument: `primary` (4-HWWF, the default) or `deployment` (X47L-Q). Ask your agent for the market by name, for example "what is low on stock in X47?".
+
 | Tool | Feature | Purpose |
 |---|---|---|
+| `list_markets` | any | The markets served, with each one's name and location |
 | `get_freshness` | any | Upstream refresh timestamps for each served table |
 | `search_market_items` | `MARKETS` | Search market stats by name, category or group (sorted, bounded) |
 | `get_market_item` | `MARKETS` | One item's market stats with Jita comparison and markup % |

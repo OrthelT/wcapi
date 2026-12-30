@@ -10,8 +10,9 @@ from wcapi.admin.backend import API_UNIT, SYNC_UNIT, NotPermitted, Server, is_er
 
 API_TIMEOUT, SYNC_TIMEOUT, POLL = 30.0, 90.0, 0.5
 DETAIL_LINES = 15
-# wcapi.sync.main logs "pull ok changed=... in ...s" after every pull that worked.
-PULL_OK = "pull ok"
+# wcapi.sync.main logs "pull ok market=... changed=... in ...s" after every pull that worked. Only
+# the primary market counts: another market's pulls must not hide that its data is out of date.
+PULL_OK = "pull ok market=primary"
 
 
 @dataclass(frozen=True)

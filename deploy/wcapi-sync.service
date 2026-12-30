@@ -1,5 +1,5 @@
 [Unit]
-Description=wcapi replica sync (Turso Cloud -> local wcmktnewkeep.db)
+Description=wcapi replica sync (Turso Cloud -> local replicas)
 After=network-online.target
 Wants=network-online.target
 
@@ -11,7 +11,7 @@ WorkingDirectory=/opt/esi-api/app
 EnvironmentFile=/etc/wcapi/esi-api.env
 # Turso Cloud URL and token. Only this unit reads it, so the API never sees the token.
 EnvironmentFile=/etc/wcapi/wcapi-sync.env
-# One process only: it is the sole writer of the replica.
+# One process only: it is the sole writer of the replicas.
 ExecStart=/opt/esi-api/app/.venv/bin/wcapi-sync
 Restart=on-failure
 RestartSec=30

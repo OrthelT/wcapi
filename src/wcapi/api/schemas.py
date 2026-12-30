@@ -10,6 +10,19 @@ from pydantic import BaseModel, Field
 UPDATED_AT = "When mkts_backend last refreshed the source table (UTC)."
 
 
+class Market(BaseModel):
+    market: str = Field(description="Pass this as `market` to read this market's data.")
+    name: str
+    short_name: str
+    region_id: int
+    system_id: int
+    structure_id: int
+
+
+class MarketList(BaseModel):
+    markets: list[Market]
+
+
 class TableFreshness(BaseModel):
     table: str
     updated_at: dt.datetime

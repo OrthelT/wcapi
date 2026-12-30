@@ -46,10 +46,11 @@ def build_replica(path: Path) -> None:
 
 @pytest.fixture(autouse=True)
 def isolate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Ignore a developer's .env and WCAPI_* variables: tests see only the settings they pass."""
+    """Ignore a developer's .env, WCAPI_* and TURSO_* variables: tests see only the settings
+    they pass."""
     monkeypatch.setitem(Settings.model_config, "env_file", None)
     for name in list(os.environ):
-        if name.startswith("WCAPI_"):
+        if name.startswith(("WCAPI_", "TURSO_")):
             monkeypatch.delenv(name)
 
 
