@@ -126,7 +126,7 @@ Every tool except `list_markets` takes an optional `market` argument: `primary` 
 | `get_watchlist` | `MARKETS` | Filtered list of watched market items |
 | `get_low_stock_items` | `MARKETS` | Actively traded items with low days of supply remaining |
 | `get_market_movers` | `MARKETS` | Unusual price changes or volume surges vs. a baseline window |
-| `price_items` | `MARKETS` | Batch-price a list of items locally vs. Jita with stock warnings |
+| `price_items` | `MARKETS` | Batch-price a list of items locally vs. Jita with stock warnings, and whether each can be built ([`is_buildable`](#is_buildable-in-price_items)) |
 | `list_doctrines` | `DOCTRINES` | Doctrines and fit readiness (optional `only_below_target` filter) |
 | `get_doctrine` | `DOCTRINES` | One doctrine by ID or name, including item stock |
 | `get_fit` | `DOCTRINES` | One fit by ID or name, its items and the doctrines that use it |
@@ -134,3 +134,33 @@ Every tool except `list_markets` takes an optional `market` argument: `primary` 
 | `get_doctrine_item_demand` | `DOCTRINES` | Deduplicated bottleneck item demand aggregated across understocked fits |
 | `get_item_doctrine_usage` | `DOCTRINES` | Reverse lookup of every doctrine and fit that uses an item |
 | `get_fit_cost` | `DOCTRINES` | Full fitted ship cost (hull + fittings), local vs. Jita |
+
+### `is_buildable` in `price_items`
+
+Each item in a `price_items` response has `is_buildable`, so that an agent can split a list into items to build and items to import.
+
+| Value | Meaning |
+|---|---|
+| `true` | The item can be manufactured from a blueprint: build it |
+| `false` | The item cannot be manufactured, or is not practical to build (such as faction modules): import it |
+| `null` | Unknown: the item is not in the SDE database, has no value there, or the server has no SDE data. Do not treat it as `false` |
+
+The value is `sdetypes.is_buildable` from the SDE database. It is the same in every market and does not depend on prices or stock, so an item with `found: false` can still have it. An item requested by `type_name` that the market does not track is looked up by its exact name in the SDE database; its `type_id` in the response stays `null`.
+
+```json
+{
+  "type_id": 34,
+  "type_name": "Tritanium",
+  "quantity": 10000,
+  "found": true,
+  "is_buildable": false,
+  "local_unit_price": 4.5,
+  "local_total": 45000.0,
+  "jita_sell_unit_price": 4.25,
+  "jita_sell_total": 42500.0,
+  "jita_buy_unit_price": 4.1,
+  "jita_buy_total": 41000.0,
+  "local_stock": 500000,
+  "exceeds_local_stock": false
+}
+```

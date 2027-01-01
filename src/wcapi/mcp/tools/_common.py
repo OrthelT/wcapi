@@ -2,18 +2,24 @@
 
 import datetime as dt
 import functools
+import logging
 from collections.abc import Awaitable, Callable, Collection
+from dataclasses import dataclass, field
 from typing import Annotated, Any, ParamSpec, TypeVar
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from wcapi.db import replica
-from wcapi.mcp.auth import current_user, require_feature
+from wcapi.db.sde import SdeType
+from wcapi.mcp.auth import current_databases, current_user, require_feature
+
+log = logging.getLogger("wcapi.mcp")
 
 P = ParamSpec("P")
 R = TypeVar("R")
@@ -70,6 +76,50 @@ async def jita_prices(
         select(replica.JitaPrice).where(replica.JitaPrice.type_id.in_(type_ids))
     )
     return {j.type_id: j for j in rows}
+
+
+@dataclass
+class BuildableFlags:
+    """`sdetypes.is_buildable` by type ID and by lowercase item name. A type is absent when its
+    flag is unknown."""
+
+    by_id: dict[int, bool] = field(default_factory=dict)
+    by_name: dict[str, bool] = field(default_factory=dict)
+
+
+async def buildable_flags(type_ids: Collection[int], names: Collection[str]) -> BuildableFlags:
+    """Look up every item in one query. `names` are lowercase names of items with no known type ID;
+    matching them scans the table, so pass the type ID where there is one.
+
+    Without a readable SDE replica every flag is unknown; the caller's other data is still good.
+    """
+    flags = BuildableFlags()
+    matches: list[ColumnElement[bool]] = []
+    if type_ids:
+        matches.append(SdeType.type_id.in_(type_ids))
+    if names:
+        matches.append(func.lower(SdeType.type_name).in_(names))
+    session = current_databases().sde_session() if matches else None
+    if session is None:
+        return flags
+    try:
+        async with session:
+            rows = list(await session.scalars(select(SdeType).where(or_(*matches))))
+    except SQLAlchemyError:
+        log.exception("cannot read is_buildable from the SDE replica")
+        return flags
+
+    by_name: dict[str, set[bool | None]] = {}
+    for row in rows:
+        if row.is_buildable is not None:
+            flags.by_id[row.type_id] = row.is_buildable
+        if row.type_name is not None:
+            by_name.setdefault(row.type_name.lower(), set()).add(row.is_buildable)
+    for name, values in by_name.items():
+        # Types that share a name but not a flag leave it unknown which one was meant.
+        if len(values) == 1 and (value := values.pop()) is not None:
+            flags.by_name[name] = value
+    return flags
 
 
 def markup_pct(local: float, jita: float) -> float | None:

@@ -12,7 +12,7 @@ This guide covers local development, testing, configuration, and internals for c
 mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replicas <- API + MCP (uvicorn)
 ```
 
-- **`wcapi-sync`** (`src/wcapi/sync/main.py`) is the sole writer of the local replicas, one database file per market. It pulls each market's changes from Turso Cloud in turn and checkpoints the WAL after each pull.
+- **`wcapi-sync`** (`src/wcapi/sync/main.py`) is the sole writer of the local replicas, one database file per market plus the SDE database. It pulls each database's changes from Turso Cloud in turn and checkpoints the WAL after each pull.
 - **API and MCP server** (`src/wcapi/api/main.py` and `src/wcapi/mcp/server.py`) run together in one FastAPI app, with the MCP server mounted at `/mcp`. Both `wcapi-sync` and API workers open the replicas with Turso's `multiprocess_wal` feature so reads continue during pulls.
 - **EVE SSO sign-in** (`src/wcapi/sso/`) turns wcapi into a stateless OAuth authorization server backed by EVE SSO and ESI alliance checks.
 
@@ -25,6 +25,12 @@ mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replicas <- A
 - A market without those two settings is not synced. Until its first download ends, requests for it get 503; the other markets are not affected.
 
 To add a market, add its table to `settings.toml` (copy it from mkts_backend), add its two settings to `wcapi-sync.env`, and add it to the tables in `README.md` and `docs/mcp.md`.
+
+### SDE Database
+
+`is_buildable` in the MCP tool `price_items` comes from the `sdetypes` table of the SDE database (`sdelite2`), which is not part of any market's database. `wcapi-sync` keeps its replica, `sdelite2.db`, in the same directory as the market replicas. One replica serves every market.
+
+It uses `WCAPI_SDE_TURSO_URL` and `WCAPI_SDE_TURSO_AUTH_TOKEN` and is optional: without them, or until the first download ends, `is_buildable` is `null` and everything else works. `price_items` reads it with one query per call.
 
 ## Setup
 
@@ -54,7 +60,7 @@ uv run pytest tests/test_mcp.py::test_mcp_feature_gating
 
 ### Fixture Database
 
-Tests use a local fixture database and need no external credentials. `tests/conftest.py` builds a small replica from `tests/fixtures/replica_schema.sql` (copied from upstream DDL) and `tests/fixtures/replica_seed.sql`. Re-copy `replica_schema.sql` whenever an upstream table the API reads changes schema.
+Tests use a local fixture database and need no external credentials. `tests/conftest.py` builds a small replica from `tests/fixtures/replica_schema.sql` (copied from upstream DDL) and `tests/fixtures/replica_seed.sql`. `tests/fixtures/sde_schema.sql` is the same for the SDE database. Re-copy the schema file whenever an upstream table the API reads changes schema.
 
 ### OpenAPI Specification
 
@@ -73,7 +79,8 @@ To run against live market and doctrine data, get a Turso Cloud URL and a read-o
 ```bash
 cp .env.example .env  # on first setup only
 # Set WCAPI_TURSO_URL and WCAPI_TURSO_AUTH_TOKEN in .env, and the TURSO_WCMKTNORTH_* pair to
-# serve the deployment market too (about 105 MB more)
+# serve the deployment market too (about 105 MB more). Set the WCAPI_SDE_TURSO_* pair for
+# is_buildable (about 57 MB more)
 uv run wcapi-token --env-file .env add dev MARKETS DOCTRINES
 uv run wcapi-sync
 ```
@@ -150,6 +157,8 @@ Settings are read from environment variables with the `WCAPI_` prefix or from a 
 | `WCAPI_TURSO_AUTH_TOKEN` | none (required by sync) | Turso Cloud read-only auth token of the primary market |
 | `TURSO_WCMKTNORTH_URL` | none | Turso Cloud database URL of the deployment market |
 | `TURSO_WCMKTNORTH_TOKEN` | none | Turso Cloud read-only auth token of the deployment market |
+| `WCAPI_SDE_TURSO_URL` | none | Turso Cloud database URL of the SDE database ([SDE Database](#sde-database)) |
+| `WCAPI_SDE_TURSO_AUTH_TOKEN` | none | Turso Cloud read-only auth token of the SDE database |
 | `WCAPI_SYNC_INTERVAL_MINUTES` | `5` | Minutes to wait after each pull finishes before the next pull |
 | `WCAPI_CORS_ALLOW_ORIGINS` | `["*"]` | JSON list of browser origins allowed to call the API |
 | `WCAPI_EVE_CLIENT_ID` | none | EVE developer application client ID |
