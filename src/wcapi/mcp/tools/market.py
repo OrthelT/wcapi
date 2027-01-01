@@ -15,6 +15,7 @@ from wcapi.markets import PRIMARY
 from wcapi.mcp.auth import open_session
 from wcapi.mcp.tools._common import (
     MarketKey,
+    buildable_flags,
     clamp,
     contains_ci,
     gated_tool,
@@ -496,6 +497,14 @@ def register(mcp: FastMCP) -> None:
         Compares local Winter Coalition market prices against Jita sell/buy prices and flags any
         item where the requested quantity exceeds current local stock. Max 200 items per call.
         `jita_sell_markup_pct` compares only items priced both locally and in Jita.
+
+        Each item's `is_buildable` says how to supply it, for example to split a list into items to
+        build and items to import. It is the same in every market:
+        - true: the item can be manufactured from a blueprint (build it).
+        - false: it cannot be manufactured, or is not practical to build, such as faction modules
+          (import it).
+        - null: unknown. Report the item as unknown instead of treating null as false.
+        It does not depend on prices or stock: an item with `found` false can still have it.
         """
         if not items:
             raise ValueError("Provide at least one item to price")
@@ -528,6 +537,9 @@ def register(mcp: FastMCP) -> None:
                     stats_by_name[row.type_name.lower()] = row
 
             jita_by_id = await jita_prices(session, set(stats_by_id) | req_ids)
+            buildable = await buildable_flags(
+                set(stats_by_id) | req_ids, req_names - set(stats_by_name)
+            )
 
             priced: list[dict[str, Any]] = []
             total_local = 0.0
@@ -547,6 +559,10 @@ def register(mcp: FastMCP) -> None:
 
                 resolved_id = stat.type_id if stat else req.type_id
                 jita = jita_by_id.get(resolved_id) if resolved_id is not None else None
+                if resolved_id is not None:
+                    is_buildable = buildable.by_id.get(resolved_id)
+                else:
+                    is_buildable = buildable.by_name.get((req.type_name or "").strip().lower())
 
                 if stat is None and jita is None:
                     missing_items += 1
@@ -556,6 +572,7 @@ def register(mcp: FastMCP) -> None:
                             "type_name": req.type_name,
                             "quantity": req.quantity,
                             "found": False,
+                            "is_buildable": is_buildable,
                             "local_unit_price": None,
                             "local_total": None,
                             "jita_sell_unit_price": None,
@@ -601,6 +618,7 @@ def register(mcp: FastMCP) -> None:
                         "type_name": stat.type_name if stat else req.type_name,
                         "quantity": req.quantity,
                         "found": True,
+                        "is_buildable": is_buildable,
                         "local_unit_price": local_unit,
                         "local_total": local_total,
                         "jita_sell_unit_price": jita_sell_unit,

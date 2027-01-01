@@ -55,6 +55,10 @@ class Settings(BaseSettings):
     # without both. `market_turso_source` reads the other markets' sources.
     turso_url: str | None = None
     turso_auth_token: SecretStr | None = None
+    # Turso Cloud source for the SDE database's replica, which tells whether an item can be built.
+    # Optional: without both it is not synced, and `is_buildable` is null.
+    sde_turso_url: str | None = None
+    sde_turso_auth_token: SecretStr | None = None
     # Minutes to wait after a pull *finishes* before the next pull.
     sync_interval_minutes: float = 5
 
@@ -102,6 +106,11 @@ class Settings(BaseSettings):
     def market_replica_path(self, market: Market) -> Path:
         """Where the replica of a market other than the primary one is kept."""
         return Path(self.replica_path).with_name(market.database_file)
+
+    @property
+    def sde_replica_path(self) -> Path:
+        """Where the replica of the SDE database is kept: next to the market replicas."""
+        return Path(self.replica_path).with_name("sdelite2.db")
 
     def market_turso_source(self, market: Market) -> tuple[str, SecretStr]:
         """Turso Cloud URL and auth token of a market other than the primary one; "" if not set.

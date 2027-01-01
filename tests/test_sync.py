@@ -228,3 +228,51 @@ def test_admin_tool_recognizes_only_the_primary_markets_pull(monkeypatch, caplog
     run_loop(make_settings(), [FakeConn([True]), FakeConn([True])], max_sleeps=1)
     pulls = [r.getMessage() for r in caplog.records if "pull ok" in r.getMessage()]
     assert len(pulls) == 2 and [PULL_OK in line for line in pulls] == [True, False]
+
+
+def sde_settings(**overrides) -> Settings:
+    values = {
+        "sde_turso_url": "libsql://sde.turso.io",
+        "sde_turso_auth_token": SecretStr("sde-secret"),
+    }
+    return make_settings(**(values | overrides))
+
+
+def test_syncs_the_sde_database_after_the_markets(monkeypatch, caplog):
+    configure_deployment(monkeypatch)
+    caplog.set_level(logging.INFO, logger="wcapi.sync")
+    conns = [FakeConn([True]), FakeConn([True]), sde := FakeConn([True])]
+
+    connects, _ = run_loop(sde_settings(), conns, max_sleeps=1)
+
+    assert connects[-1] == ("/tmp/sdelite2.db", "libsql://sde.turso.io", "sde-secret")
+    assert len(connects) == 3 and sde.checkpoints == 1
+    assert "pull ok database=sde" in caplog.text
+    assert "sde-secret" not in caplog.text
+
+
+def test_sde_errors_do_not_affect_the_markets(caplog):
+    primary = FakeConn([True, True])
+    broken, repaired = FakeConn([OSError("network down")]), FakeConn([True])
+
+    run_loop(sde_settings(), [primary, broken, repaired], max_sleeps=2)
+
+    assert not primary.closed and primary.checkpoints == 2
+    assert broken.closed and repaired.checkpoints == 1
+    assert "pull failed database=sde" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        {"sde_turso_url": None},
+        {"sde_turso_url": ""},
+        {"sde_turso_auth_token": None},
+        {"sde_turso_auth_token": SecretStr("")},
+    ],
+)
+def test_sde_without_turso_settings_is_skipped(caplog, missing):
+    connects, _ = run_loop(sde_settings(**missing), [FakeConn([True])], max_sleeps=1)
+
+    assert [path for path, _, _ in connects] == ["/tmp/replica.db"]
+    assert "not syncing database=sde" in caplog.text

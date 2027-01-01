@@ -1,4 +1,4 @@
-"""One replica per market, opened by market key."""
+"""One replica per market, opened by market key, and the SDE replica they share."""
 
 from pathlib import Path
 
@@ -39,12 +39,15 @@ class MarketDatabases:
             for key, market in markets.items()
             if key != PRIMARY
         }
+        self._sde_replica = settings.sde_replica_path
         # Creating an engine does not open the database.
         self.primary_engine = make_engine(settings.database_url)
         self._engines = {PRIMARY: self.primary_engine} | {
             key: make_engine(f"sqlite+aioturso:///{path}") for key, path in self._replicas.items()
         }
         self._sessionmakers = {key: make_sessionmaker(e) for key, e in self._engines.items()}
+        self._sde_engine = make_engine(f"sqlite+aioturso:///{self._sde_replica}")
+        self._sde_sessionmaker = make_sessionmaker(self._sde_engine)
 
     def session(self, market: str) -> AsyncSession:
         """Raises UnknownMarket or MarketNotReady; the message is meant for the caller."""
@@ -56,6 +59,11 @@ class MarketDatabases:
             raise MarketNotReady(f"Market {market} has no data yet. Try again later.")
         return self._sessionmakers[market]()
 
+    def sde_session(self) -> AsyncSession | None:
+        """A session on the SDE replica, or None while there is none. Like a market other than the
+        primary one, it can be missing and is used as soon as it is there."""
+        return self._sde_sessionmaker() if replica_ready(self._sde_replica) else None
+
     async def dispose(self) -> None:
-        for engine in self._engines.values():
+        for engine in (*self._engines.values(), self._sde_engine):
             await engine.dispose()

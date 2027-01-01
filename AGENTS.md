@@ -47,6 +47,9 @@ mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replicas <- A
 - Callers choose one with `market`, default `primary`. REST gets it from the `Session` dependency
   (`api/deps.py`); an MCP tool declares `market: MarketKey = PRIMARY` and calls
   `open_session(market)`. `tests/test_markets.py` fails for a tool that is not in its list.
+- The SDE database (`db/sde.py`) is not a market: one replica, `sdelite2.db`, serves all of them and
+  holds `sdetypes.is_buildable`. It is optional; `MarketDatabases.sde_session()` returns None until
+  its replica is there, and the caller then reports the value as unknown.
 - Only the primary market is required. A problem with another market must not stop the API, the sync
   process or the primary market: `MarketDatabases` (`db/markets.py`) answers 503 until the replica's
   `-info` file exists, because the database file exists at full size during the first download.
@@ -61,7 +64,7 @@ mkts_backend (separate repo) -> Turso Cloud -> wcapi-sync -> local replicas <- A
 - mkts_backend owns the schema. `db/replica.py` maps only the columns the API reads; never run
   `create_all` against the replica. Its docstrings record upstream data quirks (for example,
   `market_history.type_id` is text). `tests/fixtures/replica_schema.sql` is a copy of the upstream
-  DDL; re-copy it when a table the API reads changes upstream.
+  DDL (`sde_schema.sql` for the SDE database); re-copy it when a table the API reads changes upstream.
 - Timestamps are stored as naive UTC. Convert with `utc()` / `utc_or_none()` in `api/caching.py`.
 - `sqlalchemy` is pinned to 2.0.45: pyturso's async dialect breaks on later versions.
 

@@ -44,6 +44,22 @@ def build_replica(path: Path) -> None:
         conn.close()
 
 
+def build_sde_replica(path: Path, rows: list[tuple[int, str, int | None]]) -> None:
+    """Create a stand-in for sdelite2.db with (typeID, typeName, is_buildable) rows."""
+    conn = turso.connect(str(path))
+    try:
+        for statement in split_sql((FIXTURES / "sde_schema.sql").read_text()):
+            conn.execute(statement)
+        for row in rows:
+            conn.execute(
+                "INSERT INTO sdetypes (typeID, typeName, is_buildable) VALUES (?, ?, ?)", row
+            )
+        conn.commit()
+    finally:
+        conn.close()
+    path.with_name(f"{path.name}-info").touch()  # Turso writes it after the first download
+
+
 @pytest.fixture(autouse=True)
 def isolate_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     """Ignore a developer's .env, WCAPI_* and TURSO_* variables: tests see only the settings
