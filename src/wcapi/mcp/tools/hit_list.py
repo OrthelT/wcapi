@@ -41,7 +41,7 @@ def register(mcp: FastMCP) -> None:
         Each item has `need_target` (units missing to reach `target_qty`, the largest
         fit_qty × target among the fits that use it), `need_coverage` (units missing to hold
         `coverage_days` of sales at the 30-day average) and `buy_qty`, the quantity to restock.
-        `stock` counts interchangeable faction modules together. Items come lowest `target_pct`
+        `stock` counts interchangeable faction items together. Items come lowest `target_pct`
         first; `limit` is clamped to 1..1000, and `total_items` counts every item that matches.
         A restock list for EVE Multibuy is one `type_name<TAB>buy_qty` line per item with
         `buy_qty` above 0.

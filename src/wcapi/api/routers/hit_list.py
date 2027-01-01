@@ -7,7 +7,7 @@ reach the doctrine target and the units missing to hold a number of days of sale
 * Fits draw on the same market stock, so an item's target is its largest requirement
   (fit_qty × target) among the fits in scope, not the sum.
 * Stock is marketstats.total_volume_remain; an item with no row has nothing on sale. A faction
-  module in a module_equivalents group has the stock of the whole group.
+  item in a module_equivalents group has the stock of the whole group.
 * Daily sales are the market_history volume of the last 30 days, divided by 30.
 """
 

@@ -167,7 +167,7 @@ class LeadShip(ReplicaBase):
 
 
 class ModuleEquivalent(ReplicaBase):
-    """Membership of a faction module in a group of interchangeable modules. The Hit List counts
+    """Membership of a faction item in a group of interchangeable items. The Hit List counts
     the market stock of the whole group as the stock of each member."""
 
     __tablename__ = "module_equivalents"

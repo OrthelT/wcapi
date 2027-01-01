@@ -154,7 +154,7 @@ curl -H "Authorization: Bearer $(python3 wcapi_login.py token)" \
 ```
 
 Each item has:
-- `stock`: units on sale. Interchangeable faction modules are counted together.
+- `stock`: units on sale. Interchangeable faction items are counted together.
 - `target_qty`: the largest requirement (units per fit × the fit's target) among the fits in scope. Fits draw on the same stock, so requirements are not added up.
 - `need_target`: units missing to reach `target_qty`.
 - `need_coverage`: units missing to hold `coverage_days` of sales at the average daily sales of the last 30 days.

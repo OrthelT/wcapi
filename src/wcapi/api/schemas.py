@@ -225,7 +225,7 @@ class HitListItem(BaseModel):
         )
     )
     stock: int = Field(
-        description="Units on sale in the market, including interchangeable faction modules."
+        description="Units on sale in the market, including interchangeable faction items."
     )
     target_qty: int = Field(
         description="Largest required_qty (fit_qty × target) among the fits in scope."

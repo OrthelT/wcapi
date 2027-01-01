@@ -869,7 +869,7 @@
             "type": "array"
           },
           "stock": {
-            "description": "Units on sale in the market, including interchangeable faction modules.",
+            "description": "Units on sale in the market, including interchangeable faction items.",
             "title": "Stock",
             "type": "integer"
           },
