@@ -9,6 +9,8 @@
 --   * doctrine 30's row for fit 39 names the wrong fit and ship ('Raven', 638), like upstream's
 --     mis-keyed rows for fits 994-996: the fit's items and ship_targets say Hurricane.
 --   * ship_targets.created_at uses several text formats, as upstream.
+--   * module_equivalents holds one group of interchangeable faction modules. No other table has
+--     them: a test that needs their stock adds the rows.
 
 INSERT INTO updatelog (table_name, timestamp) VALUES
   ('marketstats',    '2026-11-25 07:26:41.223725'),
@@ -61,3 +63,7 @@ INSERT INTO doctrines (fit_id, ship_id, ship_name, hulls, type_id, type_name, fi
 INSERT INTO lead_ships (doctrine_name, doctrine_id, lead_ship, fit_id) VALUES
   ('Hurricane Fleet', 21, 24702, 39),
   ('å†¬å­£é£“é£Ž',       30, 24702, 39);
+
+INSERT INTO module_equivalents (equiv_group_id, type_id, type_name) VALUES
+  (1, 13984, 'Dark Blood Thermal Armor Hardener'),
+  (1, 17838, 'Federation Navy Thermal Armor Hardener');

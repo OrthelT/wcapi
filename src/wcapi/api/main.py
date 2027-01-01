@@ -16,7 +16,7 @@ from starlette.routing import Route
 from wcapi.api.access_log import SkipHealthCheckAccessLog, install_filter
 from wcapi.api.deps import MARKET_NOT_READY
 from wcapi.api.docs import DOCS_PATH, add_eve_sign_in_docs
-from wcapi.api.routers import doctrines, freshness, market, markets
+from wcapi.api.routers import doctrines, freshness, hit_list, market, markets
 from wcapi.config import Settings, get_settings
 from wcapi.db.markets import MarketDatabases
 from wcapi.markets import load_markets
@@ -120,7 +120,7 @@ def create_app(
         app.router.routes.extend(sso.routes)
         add_eve_sign_in_docs(app, settings.public_url)
     app.include_router(markets.router, prefix="/api")
-    for router in (freshness.router, market.router, doctrines.router):
+    for router in (freshness.router, market.router, doctrines.router, hit_list.router):
         app.include_router(router, prefix="/api", responses=MARKET_NOT_READY)
     app.router.routes.append(
         Route("/mcp", endpoint=create_mcp_app(mcp, app), methods=["GET", "POST", "DELETE"])

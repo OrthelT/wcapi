@@ -134,6 +134,7 @@ Every tool except `list_markets` takes an optional `market` argument: `primary` 
 | `get_doctrine_item_demand` | `DOCTRINES` | Deduplicated bottleneck item demand aggregated across understocked fits |
 | `get_item_doctrine_usage` | `DOCTRINES` | Reverse lookup of every doctrine and fit that uses an item |
 | `get_fit_cost` | `DOCTRINES` | Full fitted ship cost (hull + fittings), local vs. Jita |
+| `get_hit_list` | `DOCTRINES` | The market app's Hit List: per doctrine item, the units to build or buy to reach the doctrine target and to cover days of sales, with the page's filters |
 
 ### `is_buildable` in `price_items`
 

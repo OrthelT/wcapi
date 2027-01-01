@@ -1,6 +1,7 @@
 """Our public API shapes. Deliberately independent of the upstream table layout."""
 
 import datetime as dt
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -171,3 +172,125 @@ class FitDetail(FitStatus):
     updated_at: dt.datetime | None = Field(description=UPDATED_AT)
     doctrines: list[FitDoctrine]
     items: list[FitItem]
+
+
+HitListBasis = Literal["max", "target", "coverage"]
+HitListUrgency = Literal["critical", "understocked", "healthy"]
+
+
+class HitListShip(BaseModel):
+    ship_name: str
+    fits_available: int | None = Field(
+        description=(
+            "Complete fits the market stock supports, counted across every item of the fit."
+        )
+    )
+
+
+class HitListFit(BaseModel):
+    fit_id: int
+    fit_name: str
+    ship_type_id: int
+    ship_name: str
+    doctrines: list[FitDoctrine]
+    fit_qty: int = Field(description="Units of the item in one fit.")
+    target: int = Field(description="Stock target of the fit, from ship_targets.")
+    required_qty: int = Field(description="fit_qty × target.")
+    fits_supplied: int | None = Field(description="Fits the item's stock supplies alone.")
+    fits_available: int | None = Field(
+        description=(
+            "Complete fits the market stock supports, counted across every item of the fit."
+        )
+    )
+    cover_pct: float | None = Field(
+        description="fits_supplied as a percent of target, capped at 100; null when target is 0."
+    )
+
+
+class HitListItem(BaseModel):
+    type_id: int
+    type_name: str
+    group_name: str | None
+    category_name: str | None
+    is_buildable: bool | None = Field(
+        description=(
+            "true: a blueprint makes the item. false: it cannot be built, such as faction, "
+            "deadspace and named meta items. null: unknown."
+        )
+    )
+    urgency: HitListUrgency | None = Field(
+        description=(
+            "critical: target_pct below 20. understocked: below 80. healthy: 80 or more. "
+            "null when target_pct is null."
+        )
+    )
+    stock: int = Field(
+        description="Units on sale in the market, including interchangeable faction modules."
+    )
+    target_qty: int = Field(
+        description="Largest required_qty (fit_qty × target) among the fits in scope."
+    )
+    target_pct: float | None = Field(
+        description="stock as a percent of target_qty; null when target_qty is 0."
+    )
+    days_remaining: float | None = Field(
+        description=(
+            "stock ÷ 30-day average daily sales; null when the item had no sales in the last "
+            "30 days, or when sales are unknown."
+        )
+    )
+    need_target: int = Field(description="Units missing to reach target_qty.")
+    need_coverage: int | None = Field(
+        description=(
+            "Units missing to hold coverage_days of sales at the 30-day average; null when "
+            "sales are unknown."
+        )
+    )
+    buy_qty: int = Field(description="Units to build or buy, chosen by `basis`.")
+    fit_count: int = Field(description="Fits in scope that use the item.")
+    ships: list[HitListShip] = Field(
+        description="Ships whose fits use the item, largest required_qty first."
+    )
+    fits: list[HitListFit] | None = Field(
+        description=(
+            "Every fit in scope that uses the item, largest required_qty first; null unless "
+            "requested with `include_fits`."
+        )
+    )
+
+
+class HitListSummary(BaseModel):
+    """Counts of the items that match every filter except `show`."""
+
+    items: int
+    below_target: int = Field(description="Items with less stock than target_qty.")
+    under_coverage: int | None = Field(
+        description="Items whose stock lasts fewer than coverage_days; null when sales are unknown."
+    )
+    out_of_stock: int = Field(description="Items with no units on sale.")
+
+
+class HitList(BaseModel):
+    updated_at: dt.datetime | None = Field(
+        description="When mkts_backend last refreshed marketstats, the source of stock (UTC)."
+    )
+    coverage_days: int
+    basis: HitListBasis = Field(
+        description="The basis of buy_qty. `target` when sales are unknown, whatever was asked."
+    )
+    sales_known: bool = Field(
+        description=(
+            "false when market_history has no sales in the last 30 days for any doctrine item: "
+            "days_remaining and need_coverage are then null."
+        )
+    )
+    buildable_known: bool = Field(
+        description=(
+            "false when the server has no SDE data: is_buildable is then null for every item, "
+            "and `source` other than `all` matches nothing."
+        )
+    )
+    summary: HitListSummary
+    items: list[HitListItem] = Field(
+        description="Lowest target_pct first, then largest need. Filtered by `show`."
+    )
