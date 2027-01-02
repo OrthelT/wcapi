@@ -1,6 +1,6 @@
 [project]
 name = "wcapi"
-version = "0.4.0b1"
+version = "0.4.1"
 description = "Winter Coalition market and doctrine data served through our own OpenAPI REST API"
 readme = "README.md"
 license = "MIT"
