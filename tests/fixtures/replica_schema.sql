@@ -77,6 +77,14 @@ CREATE TABLE "marketstats" (
 	PRIMARY KEY (type_id)
 );
 
+-- Copied on 2026-12-31.
+CREATE TABLE module_equivalents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            equiv_group_id INTEGER NOT NULL,
+            type_id INTEGER NOT NULL,
+            type_name VARCHAR(255) NOT NULL
+        );
+
 CREATE TABLE ship_targets (
 	fit_id INTEGER NOT NULL, 
 	fit_name VARCHAR NOT NULL, 

@@ -614,6 +614,394 @@
         "title": "HistoryDay",
         "type": "object"
       },
+      "HitList": {
+        "properties": {
+          "basis": {
+            "description": "The basis of buy_qty. `target` when sales are unknown, whatever was asked.",
+            "enum": [
+              "max",
+              "target",
+              "coverage"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "buildable_known": {
+            "description": "false when the server has no SDE data: is_buildable is then null for every item, and `source` other than `all` matches nothing.",
+            "title": "Buildable Known",
+            "type": "boolean"
+          },
+          "coverage_days": {
+            "title": "Coverage Days",
+            "type": "integer"
+          },
+          "items": {
+            "description": "Lowest target_pct first, then largest need. Filtered by `show`.",
+            "items": {
+              "$ref": "#/components/schemas/HitListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "sales_known": {
+            "description": "false when market_history has no sales in the last 30 days for any doctrine item: days_remaining and need_coverage are then null.",
+            "title": "Sales Known",
+            "type": "boolean"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/HitListSummary"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When mkts_backend last refreshed marketstats, the source of stock (UTC).",
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "updated_at",
+          "coverage_days",
+          "basis",
+          "sales_known",
+          "buildable_known",
+          "summary",
+          "items"
+        ],
+        "title": "HitList",
+        "type": "object"
+      },
+      "HitListFit": {
+        "properties": {
+          "cover_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "fits_supplied as a percent of target, capped at 100; null when target is 0.",
+            "title": "Cover Pct"
+          },
+          "doctrines": {
+            "items": {
+              "$ref": "#/components/schemas/FitDoctrine"
+            },
+            "title": "Doctrines",
+            "type": "array"
+          },
+          "fit_id": {
+            "title": "Fit Id",
+            "type": "integer"
+          },
+          "fit_name": {
+            "title": "Fit Name",
+            "type": "string"
+          },
+          "fit_qty": {
+            "description": "Units of the item in one fit.",
+            "title": "Fit Qty",
+            "type": "integer"
+          },
+          "fits_available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Complete fits the market stock supports, counted across every item of the fit.",
+            "title": "Fits Available"
+          },
+          "fits_supplied": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fits the item's stock supplies alone.",
+            "title": "Fits Supplied"
+          },
+          "required_qty": {
+            "description": "fit_qty \u00d7 target.",
+            "title": "Required Qty",
+            "type": "integer"
+          },
+          "ship_name": {
+            "title": "Ship Name",
+            "type": "string"
+          },
+          "ship_type_id": {
+            "title": "Ship Type Id",
+            "type": "integer"
+          },
+          "target": {
+            "description": "Stock target of the fit, from ship_targets.",
+            "title": "Target",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fit_id",
+          "fit_name",
+          "ship_type_id",
+          "ship_name",
+          "doctrines",
+          "fit_qty",
+          "target",
+          "required_qty",
+          "fits_supplied",
+          "fits_available",
+          "cover_pct"
+        ],
+        "title": "HitListFit",
+        "type": "object"
+      },
+      "HitListItem": {
+        "properties": {
+          "buy_qty": {
+            "description": "Units to build or buy, chosen by `basis`.",
+            "title": "Buy Qty",
+            "type": "integer"
+          },
+          "category_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category Name"
+          },
+          "days_remaining": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "stock \u00f7 30-day average daily sales; null when the item had no sales in the last 30 days, or when sales are unknown.",
+            "title": "Days Remaining"
+          },
+          "fit_count": {
+            "description": "Fits in scope that use the item.",
+            "title": "Fit Count",
+            "type": "integer"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/HitListFit"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every fit in scope that uses the item, largest required_qty first; null unless requested with `include_fits`.",
+            "title": "Fits"
+          },
+          "group_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Name"
+          },
+          "is_buildable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true: a blueprint makes the item. false: it cannot be built, such as faction, deadspace and named meta items. null: unknown.",
+            "title": "Is Buildable"
+          },
+          "need_coverage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Units missing to hold coverage_days of sales at the 30-day average; null when sales are unknown.",
+            "title": "Need Coverage"
+          },
+          "need_target": {
+            "description": "Units missing to reach target_qty.",
+            "title": "Need Target",
+            "type": "integer"
+          },
+          "ships": {
+            "description": "Ships whose fits use the item, largest required_qty first.",
+            "items": {
+              "$ref": "#/components/schemas/HitListShip"
+            },
+            "title": "Ships",
+            "type": "array"
+          },
+          "stock": {
+            "description": "Units on sale in the market, including interchangeable faction items.",
+            "title": "Stock",
+            "type": "integer"
+          },
+          "target_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "stock as a percent of target_qty; null when target_qty is 0.",
+            "title": "Target Pct"
+          },
+          "target_qty": {
+            "description": "Largest required_qty (fit_qty \u00d7 target) among the fits in scope.",
+            "title": "Target Qty",
+            "type": "integer"
+          },
+          "type_id": {
+            "title": "Type Id",
+            "type": "integer"
+          },
+          "type_name": {
+            "title": "Type Name",
+            "type": "string"
+          },
+          "urgency": {
+            "anyOf": [
+              {
+                "enum": [
+                  "critical",
+                  "understocked",
+                  "healthy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "critical: target_pct below 20. understocked: below 80. healthy: 80 or more. null when target_pct is null.",
+            "title": "Urgency"
+          }
+        },
+        "required": [
+          "type_id",
+          "type_name",
+          "group_name",
+          "category_name",
+          "is_buildable",
+          "urgency",
+          "stock",
+          "target_qty",
+          "target_pct",
+          "days_remaining",
+          "need_target",
+          "need_coverage",
+          "buy_qty",
+          "fit_count",
+          "ships",
+          "fits"
+        ],
+        "title": "HitListItem",
+        "type": "object"
+      },
+      "HitListShip": {
+        "properties": {
+          "fits_available": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Complete fits the market stock supports, counted across every item of the fit.",
+            "title": "Fits Available"
+          },
+          "ship_name": {
+            "title": "Ship Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ship_name",
+          "fits_available"
+        ],
+        "title": "HitListShip",
+        "type": "object"
+      },
+      "HitListSummary": {
+        "description": "Counts of the items that match every filter except `show`.",
+        "properties": {
+          "below_target": {
+            "description": "Items with less stock than target_qty.",
+            "title": "Below Target",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "out_of_stock": {
+            "description": "Items with no units on sale.",
+            "title": "Out Of Stock",
+            "type": "integer"
+          },
+          "under_coverage": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Items whose stock lasts fewer than coverage_days; null when sales are unknown.",
+            "title": "Under Coverage"
+          }
+        },
+        "required": [
+          "items",
+          "below_target",
+          "under_coverage",
+          "out_of_stock"
+        ],
+        "title": "HitListSummary",
+        "type": "object"
+      },
       "JitaPrice": {
         "properties": {
           "buy_price": {
@@ -1424,6 +1812,255 @@
         "summary": "Freshness",
         "tags": [
           "freshness"
+        ]
+      }
+    },
+    "/api/hit-list": {
+      "get": {
+        "description": "The doctrine Hit List: what the market is missing to reach doctrine targets and to cover\nthe coming days of sales. The parameters are the filters of the app's Hit List page, with the\npage's defaults; different filters must all match.",
+        "operationId": "get_hit_list_api_hit_list_get",
+        "parameters": [
+          {
+            "description": "Market to read: a `market` value from `/api/markets`.",
+            "in": "query",
+            "name": "market",
+            "required": false,
+            "schema": {
+              "default": "primary",
+              "description": "Market to read: a `market` value from `/api/markets`.",
+              "title": "Market",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the fits of this doctrine; default every doctrine.",
+            "in": "query",
+            "name": "doctrine_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the fits of this doctrine; default every doctrine.",
+              "title": "Doctrine Id"
+            }
+          },
+          {
+            "description": "Only this fit; default every fit.",
+            "in": "query",
+            "name": "fit_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this fit; default every fit.",
+              "title": "Fit Id"
+            }
+          },
+          {
+            "description": "Only these items. Repeat for several.",
+            "in": "query",
+            "name": "type_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only these items. Repeat for several.",
+              "title": "Type Id"
+            }
+          },
+          {
+            "description": "Only items whose name contains this text, in any case.",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only items whose name contains this text, in any case.",
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Only items of these categories, by name (`Ship`, `Module`). Repeat.",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only items of these categories, by name (`Ship`, `Module`). Repeat.",
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Days of sales the stock should last. The app offers 7, 14 and 30.",
+            "in": "query",
+            "name": "coverage_days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "description": "Days of sales the stock should last. The app offers 7, 14 and 30.",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Coverage Days",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`needs`: items below target or under coverage_days of stock. `target`: below target. `coverage`: under coverage_days of stock. `all`: every item.",
+            "in": "query",
+            "name": "show",
+            "required": false,
+            "schema": {
+              "default": "needs",
+              "description": "`needs`: items below target or under coverage_days of stock. `target`: below target. `coverage`: under coverage_days of stock. `all`: every item.",
+              "enum": [
+                "needs",
+                "target",
+                "coverage",
+                "all"
+              ],
+              "title": "Show",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`buildable`: items a blueprint makes. `faction_meta`: items that cannot be built, such as faction, deadspace and named meta items.",
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "`buildable`: items a blueprint makes. `faction_meta`: items that cannot be built, such as faction, deadspace and named meta items.",
+              "enum": [
+                "all",
+                "buildable",
+                "faction_meta"
+              ],
+              "title": "Source",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only items whose stock is this share of target_qty. `critical`: below 20%. `understocked`: below 80%. `healthy`: 80% or more.",
+            "in": "query",
+            "name": "urgency",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "Only items whose stock is this share of target_qty. `critical`: below 20%. `understocked`: below 80%. `healthy`: 80% or more.",
+              "enum": [
+                "all",
+                "critical",
+                "understocked",
+                "healthy"
+              ],
+              "title": "Urgency",
+              "type": "string"
+            }
+          },
+          {
+            "description": "What buy_qty holds. `target`: need_target. `coverage`: need_coverage. `max`: the larger of both.",
+            "in": "query",
+            "name": "basis",
+            "required": false,
+            "schema": {
+              "default": "max",
+              "description": "What buy_qty holds. `target`: need_target. `coverage`: need_coverage. `max`: the larger of both.",
+              "enum": [
+                "max",
+                "target",
+                "coverage"
+              ],
+              "title": "Basis",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include `fits`, every fit that uses the item, in each item.",
+            "in": "query",
+            "name": "include_fits",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include `fits`, every fit that uses the item, in each item.",
+              "title": "Include Fits",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HitList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "This market has no data yet"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Hit List",
+        "tags": [
+          "doctrines"
         ]
       }
     },

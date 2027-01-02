@@ -24,6 +24,7 @@ REPLICA_ENDPOINTS = [
     "/api/doctrines",
     "/api/doctrines/21",
     "/api/fits/39",
+    "/api/hit-list",
 ]
 # Every tool that reads a replica, with the arguments it needs.
 REPLICA_TOOLS = {
@@ -43,6 +44,7 @@ REPLICA_TOOLS = {
     "get_doctrine_item_demand": {},
     "get_item_doctrine_usage": {"type_id": 24702},
     "get_fit_cost": {"fit_id": 39},
+    "get_hit_list": {},
 }
 
 

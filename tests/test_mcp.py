@@ -103,6 +103,7 @@ def test_mcp_initialize_and_list_tools(replica_client: TestClient):
         "get_doctrine_item_demand",
         "get_item_doctrine_usage",
         "get_fit_cost",
+        "get_hit_list",
     }
 
 

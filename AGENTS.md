@@ -81,6 +81,10 @@ names and query logic, but authenticate separately. Both resolve a bearer token 
   enforces the feature.
 - MCP tools reuse the routers' query helpers and `api/schemas.py`. Doctrine readiness rules live
   in `api/routers/doctrines.py`; change them there so REST and MCP stay the same.
+- The Hit List (`api/routers/hit_list.py`) follows wcmkts_new's Hit List page:
+  `services/hit_list_service.py` and `pages/hit_list.py` there. Its default days of cover and
+  stock bands are constants copied from wcmkts_new's `settings.toml`. Change the rules in
+  wcmkts_new first, then here, so that the page and the API show the same numbers.
 
 A new MCP tool also needs an entry in the server `instructions` (`mcp/server.py`), the tool table
 in `docs/mcp.md`, the tool name set in `tests/test_mcp.py` and `REPLICA_TOOLS` in

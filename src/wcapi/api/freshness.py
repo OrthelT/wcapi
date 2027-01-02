@@ -7,7 +7,15 @@ from wcapi.api.caching import utc_or_none
 from wcapi.db import replica
 
 # updatelog rows for the tables the API serves; upstream also logs tables we don't serve.
-SERVED_TABLES = ("doctrines", "jita_prices", "market_history", "marketorders", "marketstats")
+# mkts_backend does not log module_equivalents yet: it is listed once it has an updatelog row.
+SERVED_TABLES = (
+    "doctrines",
+    "jita_prices",
+    "market_history",
+    "marketorders",
+    "marketstats",
+    "module_equivalents",
+)
 
 
 async def updated_at(session: AsyncSession, table: str) -> dt.datetime | None:

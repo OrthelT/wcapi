@@ -129,6 +129,39 @@ All endpoints use `GET` and require an `Authorization: Bearer <access token>` he
 | `/api/doctrines` | `DOCTRINES` | Doctrines with each fit's target, stock and readiness |
 | `/api/doctrines/{doctrine_id}` | `DOCTRINES` | One doctrine, including each fit's items |
 | `/api/fits/{fit_id}` | `DOCTRINES` | One fit, its items and the doctrines that use it |
+| `/api/hit-list` | `DOCTRINES` | The doctrine [Hit List](#hit-list): per item, the units missing to reach the doctrine target and to cover the coming days of sales |
+
+### Hit List
+`/api/hit-list` returns the data of the market app's Hit List page: every item the market's doctrine fits use, with its stock, its target, and the units to build or buy. The query parameters are the page's filters, with the page's defaults. Different filters must all match.
+
+| Parameter | Filter on the page | Values | Default |
+|---|---|---|---|
+| `doctrine_id` | Doctrine | A doctrine ID from `/api/doctrines` | every doctrine |
+| `fit_id` | Fit | A fit ID from `/api/doctrines` | every fit |
+| `type_id` | Doctrine items | Item type IDs; repeat for several | every item |
+| `search` | Search items | Text in the item name, in any case | none |
+| `coverage_days` | Days of cover | 1–90; the page offers 7, 14 and 30 | `14` |
+| `show` | Show | `needs` (below target or under `coverage_days` of stock), `target` (below target), `coverage` (under `coverage_days` of stock), `all` | `needs` |
+| `source` | Source | `all`, `buildable`, `faction_meta` (cannot be built: faction, deadspace and named meta items) | `all` |
+| `category` | Categories | Category names such as `Ship`, `Module`, `Charge`; repeat for several | every category |
+| `urgency` | Urgency | `all`, `critical` (stock below 20% of target), `understocked` (below 80%), `healthy` (80% or more) | `all` |
+| `basis` | Quantity | What `buy_qty` holds: `max` (the larger of both needs), `target` (`need_target`), `coverage` (`need_coverage`) | `max` |
+| `include_fits` | Fit breakdown | `true` adds `fits` to each item: every fit that uses it | `false` |
+
+```bash
+curl -H "Authorization: Bearer $(python3 wcapi_login.py token)" \
+  "https://api.wintercomarkets.space/api/hit-list?urgency=critical&category=Module&category=Charge"
+```
+
+Each item has:
+- `stock`: units on sale. Interchangeable faction items are counted together.
+- `target_qty`: the largest requirement (units per fit × the fit's target) among the fits in scope. Fits draw on the same stock, so requirements are not added up.
+- `need_target`: units missing to reach `target_qty`.
+- `need_coverage`: units missing to hold `coverage_days` of sales at the average daily sales of the last 30 days.
+- `buy_qty`: the quantity to restock, chosen by `basis`. For EVE Multibuy, write one `type_name<TAB>buy_qty` line per item with `buy_qty` above 0.
+- `ships`: the ships whose fits use the item, each with `fits_available`, the complete fits the market stock supports.
+
+`summary` counts the items that match every filter except `show`. When `sales_known` is `false`, the market has no sales history for the last 30 days: `need_coverage` is `null` and `buy_qty` is `need_target`. When `buildable_known` is `false`, `is_buildable` is `null` for every item and `source=buildable` or `source=faction_meta` matches nothing.
 
 ## Rate Limits and Best Practices
 ### Cache times and data freshness

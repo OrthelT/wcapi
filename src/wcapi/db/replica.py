@@ -164,3 +164,14 @@ class LeadShip(ReplicaBase):
     doctrine_id: Mapped[int] = mapped_column(Integer)
     lead_ship: Mapped[int] = mapped_column(Integer)
     fit_id: Mapped[int] = mapped_column(Integer)
+
+
+class ModuleEquivalent(ReplicaBase):
+    """Membership of a faction item in a group of interchangeable items. The Hit List counts
+    the market stock of the whole group as the stock of each member."""
+
+    __tablename__ = "module_equivalents"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    equiv_group_id: Mapped[int] = mapped_column(Integer)
+    type_id: Mapped[int] = mapped_column(Integer)
